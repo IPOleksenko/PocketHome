@@ -12,7 +12,7 @@ group = 'io.github.ipoleksenko.pockethome'
 version = "1.0.0+mc${mcVer}-neoforge"
 base { archivesName = "pockethome-mc${mcVer}-neoforge" }
 
-java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 17 }
 
 def base1202 = file('../../mc-1.20.2/neoforge/src/main/java').toPath().toAbsolutePath().normalize()
