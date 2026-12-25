@@ -1,0 +1,62 @@
+plugins {
+    id 'java-library'
+    id 'com.gtnewhorizons.retrofuturagradle' version '2.0.10'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-forge"
+
+base {
+    archivesName = "pockethome-mc${mcVer}-forge"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(8)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+minecraft {
+    mcVersion = mcVer
+    mcpMappingChannel = 'stable'
+    mcpMappingVersion = '39'
+    username = 'IPOleksenko'
+}
+
+dependencies {
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', '1.0.0'
+    filesMatching('mcmod.info') {
+        expand 'version': '1.0.0'
+    }
+}
+
+jar {
+    from({
+        configurations.runtimeClasspath.findAll { it.name.startsWith('pockethome-core-') }.collect { zipTree(it) }
+    }) {
+        exclude 'META-INF/**'
+    }
+    from('../../../assets-shared/logo/pockethome-icon-256.png') {
+        into 'assets/pockethome'
+        rename { 'icon.png' }
+    }
+    from('../../../LICENSE') {
+        rename { "${it}_pockethome" }
+    }
+}
+
+packageDualLegacyLang(tasks.named('jar').get())

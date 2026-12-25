@@ -1,0 +1,129 @@
+name: Setup PocketHome Toolchain
+description: Uses pre-installed JDK 8/17/21/25 (with Zulu fallback if missing), installs Gradle 8.10, 9.4.1 & 9.9.3, configures Gradle toolchains, and restores dependency caches.
+
+runs:
+  using: composite
+  steps:
+    - name: Detect pre-installed JDKs
+      id: detect
+      shell: bash
+      run: |
+        set -euo pipefail
+        find_jdk() {
+          local ver="$1"
+          local env_var="JAVA_HOME_${ver}_X64"
+          local val="${!env_var:-}"
+          if [ -n "${val}" ] && [ -x "${val}/bin/java" ]; then
+            echo "${val}"
+            return 0
+          fi
+          local found=""
+          for base in "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}" /opt/hostedtoolcache /usr/lib/jvm; do
+            [ -d "${base}" ] || continue
+            found="$(find "${base}" -maxdepth 5 -type f \( -path "*/${ver}.*/x64/bin/java" -o -path "*/${ver}.*/bin/java" \) 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "${found}" ]; then
+              dirname "$(dirname "${found}")"
+              return 0
+            fi
+          done
+          echo ""
+        }
+        for v in 8 17 21 25; do
+          p="$(find_jdk "${v}")"
+          echo "jdk${v}=${p}" >> "${GITHUB_OUTPUT}"
+          if [ -n "${p}" ]; then
+            echo "Found pre-installed JDK ${v}: ${p}"
+          else
+            echo "JDK ${v} not pre-installed; will install via fallback."
+          fi
+        done
+
+    - name: Setup JDK 8 (fallback)
+      if: steps.detect.outputs.jdk8 == ''
+      id: jdk8
+      uses: actions/setup-java@v5
+      with:
+        distribution: zulu
+        java-version: '8'
+
+    - name: Setup JDK 17 (fallback)
+      if: steps.detect.outputs.jdk17 == ''
+      id: jdk17
+      uses: actions/setup-java@v5
+      with:
+        distribution: zulu
+        java-version: '17'
+
+    - name: Setup JDK 21 (fallback)
+      if: steps.detect.outputs.jdk21 == ''
+      id: jdk21
+      uses: actions/setup-java@v5
+      with:
+        distribution: zulu
+        java-version: '21'
+
+    - name: Setup JDK 25 (fallback)
+      if: steps.detect.outputs.jdk25 == ''
+      id: jdk25
+      uses: actions/setup-java@v5
+      with:
+        distribution: zulu
+        java-version: '25'
+
+    - name: Install Gradle 8.10, 9.4.1, and 9.9.3
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "${RUNNER_TOOL_CACHE}/gradle-dists"
+        for ver in 8.10 9.4.1 9.9.3; do
+          dest="${RUNNER_TOOL_CACHE}/gradle-dists/gradle-${ver}"
+          if [ ! -x "${dest}/bin/gradle" ]; then
+            zip="${RUNNER_TEMP}/gradle-${ver}-bin.zip"
+            curl -fsSL "https://services.gradle.org/distributions/gradle-${ver}-bin.zip" -o "${zip}"
+            unzip -q "${zip}" -d "${RUNNER_TOOL_CACHE}/gradle-dists"
+            rm -f "${zip}"
+            chmod +x "${dest}/bin/gradle"
+          fi
+        done
+        echo "GRADLE_810=${RUNNER_TOOL_CACHE}/gradle-dists/gradle-8.10/bin/gradle" >> "${GITHUB_ENV}"
+        echo "GRADLE_941=${RUNNER_TOOL_CACHE}/gradle-dists/gradle-9.4.1/bin/gradle" >> "${GITHUB_ENV}"
+        echo "GRADLE_993=${RUNNER_TOOL_CACHE}/gradle-dists/gradle-9.9.3/bin/gradle" >> "${GITHUB_ENV}"
+        echo "GRADLE_USER_HOME=${HOME}/.gradle" >> "${GITHUB_ENV}"
+
+    - name: Configure Gradle JDK toolchains
+      shell: bash
+      env:
+        JDK8_PATH: ${{ steps.detect.outputs.jdk8 || steps.jdk8.outputs.path }}
+        JDK17_PATH: ${{ steps.detect.outputs.jdk17 || steps.jdk17.outputs.path }}
+        JDK21_PATH: ${{ steps.detect.outputs.jdk21 || steps.jdk21.outputs.path }}
+        JDK25_PATH: ${{ steps.detect.outputs.jdk25 || steps.jdk25.outputs.path }}
+      run: |
+        set -euo pipefail
+        paths=""
+        for pair in "8:${JDK8_PATH}" "17:${JDK17_PATH}" "21:${JDK21_PATH}" "25:${JDK25_PATH}"; do
+          ver="${pair%%:*}"
+          p="${pair#*:}"
+          if [ -n "${p}" ]; then
+            echo "JAVA_HOME_${ver}_X64=${p}" >> "${GITHUB_ENV}"
+            if [ -z "${paths}" ]; then paths="${p}"; else paths="${paths},${p}"; fi
+          fi
+        done
+        mkdir -p "${HOME}/.gradle"
+        cat > "${HOME}/.gradle/gradle.properties" <<EOF
+        org.gradle.jvmargs=-Xmx3G
+        org.gradle.java.installations.auto-detect=true
+        org.gradle.java.installations.auto-download=false
+        org.gradle.java.installations.paths=${paths}
+        EOF
+        echo "Configured Gradle toolchains: ${paths}"
+
+    - name: Restore Gradle caches
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          .resolved-versions
+        key: pockethome-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'eras/eras.json') }}-${{ github.run_id }}
+        restore-keys: |
+          pockethome-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'eras/eras.json') }}-
+          pockethome-gradle-${{ runner.os }}-

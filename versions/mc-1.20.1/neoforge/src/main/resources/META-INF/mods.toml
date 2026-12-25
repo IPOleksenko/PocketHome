@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="pockethome"
+version="${version}"
+displayName="PocketHome"
+authors="IPOleksenko"
+logoFile="assets/pockethome/icon.png"
+description='''
+PocketHome gives every player a private, isolated, persistent void world tied to their account UUID. Press H (configurable) to enter after a server-checked warmup delay, and press it again (or step below the platform) to return safely to your exact previous world, dimension, and coordinates.
+'''
+
+[[dependencies.pockethome]]
+modId="forge"
+mandatory=true
+versionRange="[47.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.pockethome]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"

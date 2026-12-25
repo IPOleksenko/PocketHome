@@ -1,0 +1,93 @@
+package io.github.ipoleksenko.pockethome.mc1201.fabric.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import io.github.ipoleksenko.pockethome.core.PocketHomeConstants;
+import io.github.ipoleksenko.pockethome.core.config.PocketHomeConfig;
+import io.github.ipoleksenko.pockethome.mc1201.fabric.PocketHomeMod;
+import io.github.ipoleksenko.pockethome.mc1201.fabric.PocketHomeNetworking;
+import io.github.ipoleksenko.pockethome.shared.modern.mixin.ClientPacketListenerMixin;
+import io.github.ipoleksenko.pockethome.shared.modern.mixin.DimensionSpecialEffectsAccessor;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.DimensionSpecialEffects;
+import net.minecraft.core.Registry;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import org.lwjgl.glfw.GLFW;
+
+public final class PocketHomeClient implements ClientModInitializer {
+    public static KeyMapping TOGGLE_KEY;
+    public static volatile PocketHomeNetworking.ConfigSyncSnapshot SERVER_CONFIG_SNAPSHOT = null;
+
+    @Override
+    public void onInitializeClient() {
+        DimensionSpecialEffectsAccessor.pockethome$getEffects().put(
+            new ResourceLocation(PocketHomeConstants.MOD_ID, "pockethome"),
+            new DimensionSpecialEffects.OverworldEffects()
+        );
+
+        TOGGLE_KEY = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+            "key.pockethome.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.categories.pockethome"
+        ));
+
+        ClientPlayNetworking.registerGlobalReceiver(PocketHomeNetworking.REGISTER_DIM_ID, (client, handler, buf, sender) -> {
+            ResourceLocation dimId = buf.readResourceLocation();
+            client.execute(() -> {
+                if (client.getConnection() != null) {
+                    ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, dimId);
+                    ((ClientPacketListenerMixin) client.getConnection()).pockethome$getLevels().add(key);
+                }
+            });
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(PocketHomeNetworking.CONFIG_SYNC_ID, (client, handler, buf, sender) -> {
+            int maxBuild = buf.readVarInt();
+            int platform = buf.readVarInt();
+            int border = buf.readVarInt();
+            int delay = buf.readVarInt();
+            boolean locked = buf.readBoolean();
+            SERVER_CONFIG_SNAPSHOT = new PocketHomeNetworking.ConfigSyncSnapshot(maxBuild, platform, border, delay, locked);
+        });
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (client.player == null) {
+                SERVER_CONFIG_SNAPSHOT = null;
+                return;
+            }
+            while (TOGGLE_KEY.consumeClick()) sendToggleRequest();
+        });
+    }
+
+    public static void sendToggleRequest() {
+        if (ClientPlayNetworking.canSend(PocketHomeNetworking.TOGGLE_REQUEST_ID)) {
+            ClientPlayNetworking.send(PocketHomeNetworking.TOGGLE_REQUEST_ID, PacketByteBufs.empty());
+        }
+    }
+
+    public static boolean isPlayerInsidePocketHome() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level != null && PocketHomeConstants.isPocketHomeDimensionId(mc.level.dimension().location().toString());
+    }
+
+    public static boolean isWorldRunning() {
+        return Minecraft.getInstance().level != null || Minecraft.getInstance().getSingleplayerServer() != null;
+    }
+
+    public static PocketHomeConfig getDisplayConfig() {
+        PocketHomeConfig local = PocketHomeMod.CONFIG_STORE.getActiveConfig();
+        PocketHomeNetworking.ConfigSyncSnapshot sync = SERVER_CONFIG_SNAPSHOT;
+        if (sync != null && Minecraft.getInstance().level != null) {
+            return new PocketHomeConfig(
+                sync.maxBuildHeight, sync.platformSize, sync.borderRadiusChunks,
+                sync.teleportDelaySeconds, local.getExtraBlocks()
+            );
+        }
+        return local;
+    }
+}

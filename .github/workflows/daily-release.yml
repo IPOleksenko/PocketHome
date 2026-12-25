@@ -1,0 +1,138 @@
+name: Daily Release Update
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      mc_versions:
+        description: Optional comma-separated Minecraft versions (empty = all live releases)
+        required: false
+        default: ''
+        type: string
+      loaders:
+        description: Optional comma-separated loaders (empty = all supported loaders)
+        required: false
+        default: ''
+        type: string
+      checkpoints_only:
+        description: Only check versions present in versions/
+        required: false
+        default: false
+        type: boolean
+      max_minutes:
+        description: Soft build time budget in minutes before deferring remaining targets
+        required: false
+        default: '300'
+        type: string
+      dry_run:
+        description: List missing targets without compiling or uploading
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pockethome-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: latest
+  RELEASE_TITLE: PocketHome
+  RELEASE_NOTES: Unified PocketHome release for Minecraft Java Edition. Compatible releases and loaders are compiled and appended automatically.
+
+jobs:
+  update-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDKs, Gradle, and caches
+        uses: ./.github/actions/setup-toolchain
+
+      - name: Check existing release assets
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $outFile = Join-Path $env:RUNNER_TEMP 'existing_assets.txt'
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $json = & gh release view $tag --json assets 2>$null
+          $viewRc = $LASTEXITCODE
+          $ErrorActionPreference = $prevEap
+
+          if ($viewRc -eq 0 -and $json) {
+              $names = @((($json | ConvertFrom-Json).assets) | Where-Object { $_.name -like '*.jar' } | ForEach-Object { [string]$_.name })
+              [System.IO.File]::WriteAllLines($outFile, $names, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "Found $($names.Count) existing JAR asset(s) in release '$tag'. They will not be recompiled."
+          } else {
+              [System.IO.File]::WriteAllText($outFile, '', (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "Release '$tag' does not exist yet; it will be created when the first new JAR is uploaded."
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Build missing versions and append to existing release
+        shell: pwsh
+        env:
+          INPUT_MC_VERSIONS: ${{ inputs.mc_versions }}
+          INPUT_LOADERS: ${{ inputs.loaders }}
+          INPUT_CHECKPOINTS_ONLY: ${{ inputs.checkpoints_only }}
+          INPUT_MAX_MINUTES: ${{ inputs.max_minutes }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          $assetsFile = Join-Path $env:RUNNER_TEMP 'existing_assets.txt'
+          $maxMinutes = 300
+          if ($env:INPUT_MAX_MINUTES) {
+              $parsed = 0
+              if ([int]::TryParse($env:INPUT_MAX_MINUTES, [ref]$parsed) -and $parsed -gt 0) {
+                  $maxMinutes = $parsed
+              }
+          }
+
+          $params = @{
+              NewestFirst          = $true
+              SkipAssetsFile       = $assetsFile
+              MaxMinutes           = $maxMinutes
+              SummaryFile          = $env:GITHUB_STEP_SUMMARY
+              FailOnLatestFailure  = $true
+          }
+
+          if ($env:INPUT_DRY_RUN -eq 'true') {
+              $params.ListOnly = $true
+          } else {
+              $params.OnBuiltReleaseTag = $env:RELEASE_TAG
+              $params.ReleaseTitle = $env:RELEASE_TITLE
+              $params.ReleaseNotes = $env:RELEASE_NOTES
+          }
+
+          if ($env:INPUT_CHECKPOINTS_ONLY -eq 'true') {
+              $params.CheckpointsOnly = $true
+          }
+          if ($env:INPUT_MC_VERSIONS -and $env:INPUT_MC_VERSIONS.Trim()) {
+              $params.McVersions = @($env:INPUT_MC_VERSIONS.Trim())
+          }
+          if ($env:INPUT_LOADERS -and $env:INPUT_LOADERS.Trim()) {
+              $params.Loaders = @($env:INPUT_LOADERS.Trim())
+          }
+
+          & ./scripts/build-all.ps1 @params
+          exit $LASTEXITCODE
+
+      - name: Save Gradle caches
+        if: always() && inputs.dry_run != true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            .resolved-versions
+          key: pockethome-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'eras/eras.json') }}-${{ github.run_id }}

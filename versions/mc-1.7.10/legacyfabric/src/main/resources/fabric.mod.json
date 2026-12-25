@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "pockethome",
+  "version": "${version}",
+  "name": "PocketHome",
+  "description": "PocketHome gives every player a private, isolated, persistent void world tied to their account UUID. Press H (configurable) to enter/return.",
+  "authors": ["IPOleksenko"],
+  "license": "MIT",
+  "icon": "assets/pockethome/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.github.ipoleksenko.pockethome.mc1710.legacyfabric.PocketHomeMod"],
+    "client": ["io.github.ipoleksenko.pockethome.mc1710.legacyfabric.PocketHomeClient1710LF"]
+  },
+  "mixins": ["pockethome.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.7.10",
+    "java": ">=8"
+  }
+}

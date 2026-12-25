@@ -1,0 +1,100 @@
+// Shared FG7 legacy SRG reobfuscation + Mixin refmap configuration for Forge 1.13-1.20.4.
+// Requires plugins 'net.minecraftforge.gradle' and 'net.minecraftforge.renamer' ('1.0.19').
+
+def extractedSrg = layout.buildDirectory.file('mappings/map2srg.srg')
+def generatedRefmap = layout.buildDirectory.file('generated/mixin/pockethome.refmap.json')
+
+tasks.register('extractMap2Srg') {
+    inputs.property('mcVersion', resolveMcVersion())
+    outputs.file(extractedSrg)
+    doLast {
+        def mc = resolveMcVersion()
+        def snapPref = project.hasProperty('mcpVersion') ? project.property('mcpVersion').toString() :
+            (project.ext.has('phMcpSnap') ? project.ext.phMcpSnap.toString() : '')
+        def snapDir = file('.gradle/mavenizer/repo/net/minecraft/mappings_snapshot')
+        def offDir = file('.gradle/mavenizer/repo/net/minecraft/mappings_official')
+        def gz = null
+        if (snapDir.exists()) {
+            if (snapPref) {
+                gz = fileTree(snapDir).matching { include "**/*${snapPref}*-map2srg.tsrg.gz" }.files.sort { -it.lastModified() }.find { true }
+            }
+            if (gz == null) {
+                gz = fileTree(snapDir).matching { include "**/*${mc}*-map2srg.tsrg.gz" }.files.sort { -it.lastModified() }.find { true }
+                    ?: fileTree(snapDir).matching { include '**/*-map2srg.tsrg.gz' }.files.sort { -it.lastModified() }.find { true }
+            }
+        }
+        if (gz == null && offDir.exists()) {
+            gz = fileTree(offDir).matching { include "**/*${mc}*-map2srg.tsrg.gz" }.files.sort { -it.lastModified() }.find { true }
+                ?: fileTree(offDir).matching { include '**/*-map2srg.tsrg.gz' }.files.sort { -it.lastModified() }.find { true }
+        }
+        if (gz == null) {
+            throw new GradleException("[PocketHome] No map2srg.tsrg.gz found under .gradle/mavenizer/repo/net/minecraft for ${mc}")
+        }
+        def out = extractedSrg.get().asFile
+        out.parentFile.mkdirs()
+        gz.withInputStream { fis ->
+            new java.util.zip.GZIPInputStream(fis).withReader('UTF-8') { r ->
+                out.withWriter('UTF-8') { w ->
+                    String leftCls = null
+                    String rightCls = null
+                    r.eachLine { line ->
+                        if (line.isEmpty() || line.startsWith('tsrg2 ')) return
+                        if (!line.startsWith('\t')) {
+                            def p = line.trim().split(/\s+/)
+                            if (p.length >= 2) {
+                                leftCls = p[0]
+                                rightCls = p[1]
+                                w.write("CL: ${leftCls} ${rightCls}\n")
+                            }
+                        } else if (!line.startsWith('\t\t') && leftCls != null) {
+                            def p = line.trim().split(/\s+/)
+                            if (p.length == 2) {
+                                w.write("FD: ${leftCls}/${p[0]} ${rightCls}/${p[1]}\n")
+                            } else if (p.length >= 3 && p[1].startsWith('(')) {
+                                w.write("MD: ${leftCls}/${p[0]} ${p[1]} ${rightCls}/${p[2]} ${p[1]}\n")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.named('compileJava') {
+    dependsOn 'extractMap2Srg'
+    doFirst {
+        def rm = generatedRefmap.get().asFile
+        rm.parentFile.mkdirs()
+        options.compilerArgs += [
+            "-AreobfSrgFile=${extractedSrg.get().asFile.absolutePath}",
+            "-AoutRefMapFile=${rm.absolutePath}",
+            '-AdefaultObfuscationEnv=searge'
+        ]
+    }
+}
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+tasks.named('jar', Jar).configure {
+    archiveClassifier = 'dev'
+    from(generatedRefmap) { into '' }
+}
+
+def phReobfTask = renamer.classes(tasks.named('jar', Jar)) {
+    dependsOn 'extractMap2Srg'
+    map = files(extractedSrg)
+}
+
+def phPublishReobf = tasks.register('publishReobfJar', Copy) {
+    dependsOn phReobfTask
+    from(phReobfTask)
+    into(layout.buildDirectory.dir('libs'))
+    rename { "${base.archivesName.get()}-${project.version}.jar" }
+}
+
+tasks.named('assemble') {
+    dependsOn phPublishReobf
+}

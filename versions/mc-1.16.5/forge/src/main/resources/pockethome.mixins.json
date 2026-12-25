@@ -1,0 +1,23 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "refmap": "pockethome.refmap.json",
+  "package": "io.github.ipoleksenko.pockethome.mc1165.forge.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "MinecraftServerAccessor",
+    "MinecraftServerMixin",
+    "LevelStorageAccessMixin",
+    "ServerPlayerMixin",
+    "FoodDataMixin",
+    "ExplosionMixin",
+    "FireBlockMixin"
+  ],
+  "client": [
+    "ClientPacketListenerMixin",
+    "ClientLevelDataMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

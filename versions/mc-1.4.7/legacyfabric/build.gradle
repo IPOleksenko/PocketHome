@@ -1,0 +1,66 @@
+plugins {
+    id 'java'
+    id 'fabric-loom' version '1.15.5'
+    id 'legacy-looming' version '1.15.3'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def loaderVer = resolveFabricLoader(mcVer)
+def yarnBuild = resolveLegacyYarn(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-legacyfabric"
+base { archivesName = "pockethome-mc${mcVer}-legacyfabric" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+def base1710 = file('../../mc-1.7.10/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def base164 = file('../../mc-1.6.4/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def base132 = file('../../mc-1.3.2/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def ov164 = ['GameOptionsMixin.java', 'WorldMixin.java', 'PocketHomeChunkProvider1710LF.java', 'PocketHomeClient1710LF.java', 'PocketHomeServerManager1710LF.java', 'ServerPlayNetworkHandlerMixin.java'] as Set
+def ov132 = ['MinecraftClientMixin.java', 'HungerManagerMixin.java', 'WorldMixin.java', 'PocketHomeBiome1710LF.java', 'PocketHomeChunkProvider1710LF.java', 'PocketHomeClient1710LF.java', 'PocketHomeServerManager1710LF.java'] as Set
+def ov147 = ['PocketHomeChunkProvider1710LF.java'] as Set
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java', '../../mc-1.3.2/legacyfabric/src/main/java', '../../mc-1.6.4/legacyfabric/src/main/java', '../../mc-1.7.10/legacyfabric/src/main/java']
+            exclude { elem ->
+                if (elem.isDirectory()) return false
+                def p = elem.file.toPath().toAbsolutePath().normalize()
+                if (p.startsWith(base132) && ov147.contains(elem.name)) return true
+                if (p.startsWith(base164) && (ov132.contains(elem.name) || ov147.contains(elem.name))) return true
+                if (p.startsWith(base1710) && (ov164.contains(elem.name) || ov132.contains(elem.name) || ov147.contains(elem.name))) return true
+                return false
+            }
+        }
+        resources.srcDirs = ['../../mc-1.7.10/legacyfabric/src/main/resources']
+    }
+}
+
+repositories {
+    maven { name = 'LegacyFabric'; url = 'https://maven.legacyfabric.net/' }
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVer}"
+    mappings legacy.yarn(mcVer, yarnBuild)
+    modImplementation "net.fabricmc:fabric-loader:${loaderVer}"
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    include 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang-legacy') { into 'assets/pockethome/lang' }
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer)
+packageDualLegacyLang(tasks.named('jar').get())

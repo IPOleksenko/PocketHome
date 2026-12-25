@@ -1,0 +1,12 @@
+[
+  {
+    "modid": "pockethome",
+    "name": "PocketHome",
+    "description": "PocketHome gives every player a private, isolated, persistent void world tied to their account UUID. Press H (configurable) to enter after a server-checked warmup delay, and press it again (or step below the platform) to return safely to your exact previous world, dimension, and coordinates.",
+    "version": "${version}",
+    "mcversion": "1.12.2",
+    "authorList": ["IPOleksenko"],
+    "logoFile": "assets/pockethome/icon.png",
+    "credits": "Created by IPOleksenko"
+  }
+]

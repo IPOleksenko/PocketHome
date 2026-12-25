@@ -1,0 +1,10 @@
+{
+  "id": "pockethome",
+  "name": "PocketHome",
+  "authors": [
+    "IPOleksenko"
+  ],
+  "listeners": [
+    "io.github.ipoleksenko.pockethome.mc1132.rift.PocketHomeRiftInit"
+  ]
+}

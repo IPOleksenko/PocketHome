@@ -1,0 +1,125 @@
+plugins {
+    id 'java'
+}
+
+apply from: '../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def fgVer = resolveForge(mcVer)
+def mode = project.hasProperty('legacyForgeMode') ? project.property('legacyForgeMode').toString() :
+    (compareVersionLike(mcVer, '1.6') >= 0 ? '1.6' : (compareVersionLike(mcVer, '1.3') >= 0 ? '1.5' : '1.2'))
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-forge"
+base { archivesName = "pockethome-mc${mcVer}-forge" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+repositories {
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+configurations {
+    coreEmbed
+    toolClasspath
+}
+
+sourceSets {
+    tools {
+        java.srcDirs = ['../../tools/legacy-forge']
+        compileClasspath = configurations.toolClasspath
+        runtimeClasspath = output + configurations.toolClasspath
+    }
+}
+
+dependencies {
+    coreEmbed 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    toolClasspath 'net.fabricmc:tiny-remapper:0.12.3'
+    toolClasspath 'org.ow2.asm:asm:9.9.1'
+    toolClasspath 'org.ow2.asm:asm-commons:9.9.1'
+    toolClasspath 'org.ow2.asm:asm-tree:9.9.1'
+}
+
+def finalJar = layout.buildDirectory.file("libs/pockethome-mc${mcVer}-forge-${version}.jar")
+tasks.named('compileJava').configure { enabled = false }
+tasks.named('jar').configure { enabled = false }
+
+tasks.register('packageLegacyForge', JavaExec) {
+    dependsOn tasks.named('compileToolsJava'), configurations.coreEmbed
+    classpath = sourceSets.tools.runtimeClasspath
+    mainClass = 'LegacyForgePackager'
+    outputs.file finalJar
+    doFirst {
+        def baseSrc = file("../unimined/forge-${mode}/src/main/java").absolutePath
+        def srcs = []
+        if (mode == '1.6') {
+            if (mcVer == '1.6.1') {
+                def ov161cmd = file('overlays/1.6.1-cmd/src/main/java')
+                if (ov161cmd.exists()) srcs << ov161cmd.absolutePath
+            }
+            def ov161 = file('overlays/1.6.1/src/main/java')
+            if (ov161.exists()) srcs << ov161.absolutePath
+        } else if (mcVer == '1.5.1') {
+            def ov151 = file('overlays/1.5.1/src/main/java')
+            if (ov151.exists()) srcs << ov151.absolutePath
+        } else if (mcVer.startsWith('1.4.')) {
+            if (compareVersionLike(mcVer, '1.4.3') < 0) {
+                def ov142 = file('overlays/1.4.2/src/main/java')
+                if (ov142.exists()) srcs << ov142.absolutePath
+                def ov132wp = file('overlays/1.3.2-wp/src/main/java')
+                if (ov132wp.exists()) srcs << ov132wp.absolutePath
+            } else if (compareVersionLike(mcVer, '1.4.5') < 0) {
+                def ov144 = file('overlays/1.4.4/src/main/java')
+                if (ov144.exists()) srcs << ov144.absolutePath
+                def ov132wp = file('overlays/1.3.2-wp/src/main/java')
+                if (ov132wp.exists()) srcs << ov132wp.absolutePath
+            } else if (mcVer == '1.4.5') {
+                def ov145 = file('overlays/1.4.5/src/main/java')
+                if (ov145.exists()) srcs << ov145.absolutePath
+            } else if (mcVer == '1.4.6') {
+                def ov146 = file('overlays/1.4.6/src/main/java')
+                if (ov146.exists()) srcs << ov146.absolutePath
+            }
+            def ov14 = file('overlays/1.4/src/main/java')
+            if (ov14.exists()) srcs << ov14.absolutePath
+            def ov151 = file('overlays/1.5.1/src/main/java')
+            if (ov151.exists()) srcs << ov151.absolutePath
+        } else if (mcVer.startsWith('1.3.')) {
+            def ov132 = file('overlays/1.3.2/src/main/java')
+            if (ov132.exists()) srcs << ov132.absolutePath
+            def ov132wp = file('overlays/1.3.2-wp/src/main/java')
+            if (ov132wp.exists()) srcs << ov132wp.absolutePath
+            def ov14 = file('overlays/1.4/src/main/java')
+            if (ov14.exists()) srcs << ov14.absolutePath
+            def ov151 = file('overlays/1.5.1/src/main/java')
+            if (ov151.exists()) srcs << ov151.absolutePath
+        } else if (mcVer == '1.2.4') {
+            def ov124 = file('overlays/1.2.4/src/main/java')
+            if (ov124.exists()) srcs << ov124.absolutePath
+        } else if (mcVer == '1.1') {
+            def ov11 = file('overlays/1.1/src/main/java')
+            if (ov11.exists()) srcs << ov11.absolutePath
+        }
+        def extraSrc = file("../mc-${mcVer}/forge-overlay/src/main/java")
+        if (extraSrc.exists()) srcs << extraSrc.absolutePath
+        srcs << baseSrc
+        def srcArg = srcs.join(File.pathSeparator)
+        def cacheDir = new File(gradle.gradleUserHomeDir, 'caches/pockethome-legacy-forge')
+        args = [
+            mcVer,
+            fgVer,
+            mode,
+            cacheDir.absolutePath,
+            configurations.coreEmbed.singleFile.absolutePath,
+            srcArg,
+            file('../../assets-shared/logo/pockethome-icon-256.png').absolutePath,
+            file('../../assets-shared/lang-legacy/en_us.lang').absolutePath,
+            file('../../LICENSE').absolutePath,
+            finalJar.get().asFile.absolutePath
+        ]
+    }
+}
+
+tasks.named('assemble').configure { dependsOn tasks.named('packageLegacyForge') }

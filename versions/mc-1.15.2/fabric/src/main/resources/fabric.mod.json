@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "pockethome",
+  "version": "${version}",
+  "name": "PocketHome",
+  "description": "Private, isolated, UUID-bound persistent void worlds for every player. Press H (configurable) to enter after a server-checked delay and press again (or drop below the platform) to return safely.",
+  "authors": ["IPOleksenko"],
+  "license": "MIT",
+  "icon": "assets/pockethome/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.github.ipoleksenko.pockethome.mc1152.fabric.PocketHomeMod"],
+    "client": ["io.github.ipoleksenko.pockethome.mc1152.fabric.client.PocketHomeClient"]
+  },
+  "mixins": ["pockethome.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.14.0",
+    "minecraft": ">=1.14.4 <1.16"
+  }
+}

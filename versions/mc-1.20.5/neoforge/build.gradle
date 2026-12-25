@@ -1,0 +1,56 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def nfVer = resolveNeoForge(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-neoforge"
+base { archivesName = "pockethome-mc${mcVer}-neoforge" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }
+
+def base1211 = file('../../mc-1.21.1/neoforge/src/main/java').toPath().toAbsolutePath().normalize()
+def overridden1211 = ['PocketHomeBlockHelper.java', 'PocketHomeChunkGenerator.java', 'PocketHomeClient.java', 'PocketHomeLevelManager.java', 'PocketHomeNeoForgeConfig.java', 'PocketHomeNetworking.java'] as Set
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['../../mc-1.20.6/neoforge/src/main/java', '../../mc-1.21.1/neoforge/src/main/java', '../../../shared-mc/modern-mojang/src/main/java', '../../../shared-mc/modern-mojang-fire-forge/src/main/java']
+            exclude { elem ->
+                !elem.isDirectory() && elem.file.toPath().toAbsolutePath().normalize().startsWith(base1211) && overridden1211.contains(elem.name)
+            }
+        }
+        resources.srcDirs = ['../../mc-1.21.1/neoforge/src/main/resources', '../../../shared-mc/modern-mojang/src/main/resources']
+    }
+}
+
+repositories {
+    maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+    mavenCentral()
+}
+
+configurations { embedCore; implementation.extendsFrom(embedCore) }
+dependencies {
+    implementation "net.neoforged:neoforge:${nfVer}"
+    embedCore 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('META-INF/neoforge.mods.toml') { expand 'version': project.version }
+}
+
+jar {
+    from({ configurations.embedCore.collect { it.isDirectory() ? it : zipTree(it) } }) { exclude 'META-INF/MANIFEST.MF' }
+    from('../../../LICENSE') { rename { "${it}_pockethome" } }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer, 'neoforge', nfVer)

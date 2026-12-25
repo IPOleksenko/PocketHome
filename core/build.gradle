@@ -1,0 +1,33 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'io.github.ipoleksenko.pockethome'
+version = '1.0.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 8
+}
+
+repositories {
+    mavenCentral()
+}
+
+jar {
+    archiveBaseName = 'pockethome-core'
+    manifest {
+        attributes(
+            'Implementation-Title': 'PocketHome Core',
+            'Implementation-Version': project.version,
+            'Implementation-Vendor': 'IPOleksenko'
+        )
+    }
+}

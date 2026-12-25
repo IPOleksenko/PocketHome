@@ -1,0 +1,75 @@
+plugins {
+    id 'java'
+    id 'fabric-loom' version '1.15.5'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def loaderVer = resolveQuiltLoader(mcVer)
+def fapiVer = resolveFabricApi(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-quilt"
+base { archivesName = "pockethome-mc${mcVer}-quilt" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+repositories {
+    maven { name = 'Quilt'; url = 'https://maven.quiltmc.org/repository/release' }
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+def base1152 = file('../../mc-1.15.2/fabric/src/main/java').toPath().toAbsolutePath().normalize()
+def overridden = ['PocketHomeChunkGenerator.java', 'PocketHomeDimension.java', 'PocketHomeDimensionType.java', 'PocketHomeLevelManager.java', 'PocketHomeMod.java', 'FireBlockMixin.java', 'PlayerMixin.java'] as Set
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['../fabric/src/main/java', '../../mc-1.15.2/fabric/src/main/java']
+            exclude { elem ->
+                !elem.isDirectory() && elem.file.toPath().toAbsolutePath().normalize().startsWith(base1152) && overridden.contains(elem.name)
+            }
+        }
+        resources.srcDirs = ['../../mc-1.15.2/quilt/src/main/resources', '../../mc-1.15.2/fabric/src/main/resources']
+    }
+}
+
+configurations { embedCore }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVer}"
+    mappings loom.officialMojangMappings()
+    modImplementation "org.quiltmc:quilt-loader:${loaderVer}"
+    def qProfile = new groovy.json.JsonSlurper().parseText(fetchText("https://meta.quiltmc.org/v3/versions/loader/${mcVer}/${loaderVer}/profile/json"))
+    def qForced = []
+    qProfile.libraries.each { lib ->
+        String name = lib.name.toString()
+        if (name.startsWith('org.quiltmc:quilt-json5:') || name.startsWith('org.quiltmc:quilt-config:')) runtimeOnly name
+        else if (name.startsWith('net.fabricmc:sponge-mixin:') || name.startsWith('org.ow2.asm:')) { runtimeOnly name; qForced << name }
+    }
+    if (!qForced.isEmpty()) configurations.configureEach { resolutionStrategy.force(*qForced) }
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fapiVer}"
+    compileOnly 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.5'
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    embedCore('io.github.ipoleksenko.pockethome:pockethome-core:1.0.0') { transitive = false }
+}
+
+jar {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { configurations.embedCore.collect { it.isDirectory() ? it : zipTree(it) } } { exclude 'META-INF/MANIFEST.MF' }
+}
+
+processResources {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'fabric.mod.json'
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('quilt.mod.json') { expand 'version': project.version }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer)

@@ -1,0 +1,9 @@
+pluginManagement {
+    repositories {
+        maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+rootProject.name = 'pockethome-mc1.20.4-forge'
+includeBuild '../../../core'

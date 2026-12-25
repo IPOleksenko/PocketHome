@@ -1,0 +1,35 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.ipoleksenko.pockethome.shared.modern.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "MinecraftServerAccessor",
+    "MinecraftServerMixin",
+    "LevelStorageAccessMixin",
+    "ServerLevelMixin",
+    "LevelMixin",
+    "LevelChunkMixin",
+    "ExplosionMixin",
+    "FireBlockMixin",
+    "ServerPlayerMixin",
+    "FoodDataMixin",
+    "PistonBaseBlockMixin",
+    "NaturalSpawnerMixin",
+    "WorldGenFeatureMixin",
+    "PlayerListMixin",
+    "SummonCommandMixin",
+    "SpawnEggItemMixin",
+    "AnimalBreedingMixin",
+    "CommandBlockPacketMixin"
+  ],
+  "client": [
+    "DimensionSpecialEffectsAccessor",
+    "ClientPacketListenerMixin",
+    "ClientLevelDataMixin",
+    "LocalPlayerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

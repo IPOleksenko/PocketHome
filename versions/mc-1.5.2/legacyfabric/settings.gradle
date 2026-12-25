@@ -1,0 +1,11 @@
+pluginManagement {
+    repositories {
+        maven { name = 'LegacyFabric'; url = 'https://maven.legacyfabric.net/' }
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'pockethome-mc1.5.2-legacyfabric'
+includeBuild '../../../core'

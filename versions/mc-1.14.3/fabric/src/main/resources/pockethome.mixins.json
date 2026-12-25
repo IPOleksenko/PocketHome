@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.ipoleksenko.pockethome.mc1143.fabric.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "MinecraftServerAccessor",
+    "MinecraftServerMixin",
+    "ServerPlayerMixin",
+    "PlayerMixin",
+    "FoodDataMixin",
+    "ExplosionMixin",
+    "FireBlockMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

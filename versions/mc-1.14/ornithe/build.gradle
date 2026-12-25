@@ -1,0 +1,60 @@
+plugins {
+    id 'java'
+    id 'fabric-loom' version '1.20.2'
+    id 'ploceus' version '1.20.1'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def loaderVer = resolveFabricLoader(mcVer)
+def featherBuild = resolveFeatherGen2(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-ornithe"
+base { archivesName = "pockethome-mc${mcVer}-ornithe" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+ploceus { setIntermediaryGeneration(2) }
+
+def base144 = file('../../mc-1.14.4/ornithe/src/main/java').toPath().toAbsolutePath().normalize()
+def overridden = ['PocketHomeLevelManager.java', 'HungerManagerMixin.java'] as Set
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java', '../../mc-1.14.4/ornithe/src/main/java']
+            exclude { elem ->
+                if (elem.isDirectory()) return false
+                def p = elem.file.toPath().toAbsolutePath().normalize()
+                return p.startsWith(base144) && overridden.contains(elem.name)
+            }
+        }
+        resources.srcDirs = ['../../mc-1.14.4/ornithe/src/main/resources']
+    }
+}
+
+repositories {
+    maven { name = 'Ornithe'; url = 'https://maven.ornithemc.net/releases' }
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    maven { name = 'Quilt'; url = 'https://maven.quiltmc.org/repository/release' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVer}"
+    mappings ploceus.featherMappings(featherBuild)
+    modImplementation "net.fabricmc:fabric-loader:${loaderVer}"
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    include 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer)

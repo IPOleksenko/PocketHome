@@ -1,0 +1,23 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.ipoleksenko.pockethome.mc1122.legacyfabric.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "DimensionMixin",
+    "MinecraftServerMixin",
+    "PlayerManagerMixin",
+    "WorldMixin",
+    "PlayerEntityMixin",
+    "HungerManagerMixin",
+    "ExplosionMixin",
+    "FireBlockMixin",
+    "MobSpawnerHelperMixin",
+    "ServerPlayNetworkHandlerMixin"
+  ],
+  "client": [
+    "GameOptionsMixin",
+    "MinecraftClientMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

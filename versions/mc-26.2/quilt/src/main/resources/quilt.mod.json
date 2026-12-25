@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "quilt_loader": {
+    "group": "io.github.ipoleksenko.pockethome",
+    "id": "pockethome",
+    "version": "${version}",
+    "metadata": {
+      "name": "PocketHome",
+      "description": "PocketHome gives every player a private, isolated, persistent void world tied to their account UUID. Press H (configurable) to enter after a server-checked warmup delay, and press it again (or step below the platform) to return safely to your exact previous world, dimension, and coordinates. Configure via Mod Menu + Cloth Config or config/pockethome.json.",
+      "contributors": { "IPOleksenko": "Owner" },
+      "icon": "assets/pockethome/icon.png",
+      "license": "MIT"
+    },
+    "intermediate_mappings": "net.fabricmc:intermediary",
+    "entrypoints": {
+      "main": "io.github.ipoleksenko.pockethome.mc262.fabric.PocketHomeMod",
+      "client": "io.github.ipoleksenko.pockethome.mc262.fabric.client.PocketHomeClient",
+      "modmenu": "io.github.ipoleksenko.pockethome.mc262.fabric.client.PocketHomeModMenuIntegration"
+    },
+    "depends": [
+      { "id": "quilt_loader", "versions": ">=0.26.0" },
+      { "id": "minecraft", "versions": "=26.2" },
+      { "id": "java", "versions": ">=25" }
+    ]
+  },
+  "mixin": "pockethome.mixins.json"
+}

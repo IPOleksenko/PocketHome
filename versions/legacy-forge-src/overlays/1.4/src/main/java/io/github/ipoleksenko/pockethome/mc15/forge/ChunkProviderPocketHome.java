@@ -1,0 +1,62 @@
+package io.github.ipoleksenko.pockethome.mc15.forge;
+
+import io.github.ipoleksenko.pockethome.core.PocketHomeConstants;
+import io.github.ipoleksenko.pockethome.core.geometry.PlatformGeometry;
+import net.minecraft.src.Block;
+import net.minecraft.src.Chunk;
+import net.minecraft.src.ChunkPosition;
+import net.minecraft.src.EnumCreatureType;
+import net.minecraft.src.IChunkProvider;
+import net.minecraft.src.IProgressUpdate;
+import net.minecraft.src.World;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+public final class ChunkProviderPocketHome implements IChunkProvider {
+    private final World world;
+    private final int biomeId;
+
+    public ChunkProviderPocketHome(World world, int biomeId) {
+        this.world = world;
+        this.biomeId = biomeId;
+    }
+
+    @Override public boolean chunkExists(int x, int z) { return true; }
+
+    @Override
+    public Chunk provideChunk(int x, int z) {
+        byte[] blocks = new byte[32768];
+        byte[] metas = new byte[32768];
+        if (PocketHomeMod.CONFIG_STORE != null) {
+            PlatformGeometry geom = PocketHomeMod.CONFIG_STORE.getActiveConfig().getPlatformGeometry();
+            int baseX = x * 16;
+            int baseZ = z * 16;
+            for (int lx = 0; lx < 16; lx++) {
+                for (int lz = 0; lz < 16; lz++) {
+                    if (geom.isPlatformBlock(baseX + lx, PocketHomeConstants.PLATFORM_Y, baseZ + lz)) {
+                        blocks[(lx << 11) | (lz << 7)] = (byte) Block.bedrock.blockID;
+                    }
+                }
+            }
+        }
+        Chunk chunk = new Chunk(this.world, blocks, metas, x, z);
+        Arrays.fill(chunk.getBiomeArray(), (byte) this.biomeId);
+        chunk.generateSkylightMap();
+        chunk.isTerrainPopulated = true;
+        return chunk;
+    }
+
+    @Override public Chunk loadChunk(int x, int z) { return provideChunk(x, z); }
+    @Override public void populate(IChunkProvider provider, int x, int z) {}
+    @Override public boolean saveChunks(boolean saveAll, IProgressUpdate progress) { return true; }
+    @Override public boolean unload100OldestChunks() { return false; }
+    @Override public boolean canSave() { return true; }
+    @Override public String makeString() { return "PocketHomeVoidProvider"; }
+    @Override public List getPossibleCreatures(EnumCreatureType type, int x, int y, int z) { return Collections.emptyList(); }
+    @Override public ChunkPosition findClosestStructure(World world, String name, int x, int y, int z) { return null; }
+    @Override public int getLoadedChunkCount() { return 0; }
+    public void recreateStructures(int x, int z) {}
+    public void func_82695_e(int x, int z) {}
+}

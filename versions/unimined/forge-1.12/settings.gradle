@@ -1,0 +1,11 @@
+pluginManagement {
+    repositories {
+        maven { name = 'WagYourTail'; url = 'https://maven.wagyourtail.xyz/releases' }
+        maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'pockethome-unimined-forge-1121'
+includeBuild '../../../core'

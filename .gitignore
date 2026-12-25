@@ -1,0 +1,16 @@
+.gradle/
+.gradle-cache/
+.resolved-versions/
+build/
+dist/
+run/
+out/
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

@@ -1,0 +1,104 @@
+plugins {
+    id 'java'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-rift"
+base { archivesName = "pockethome-mc${mcVer}-rift" }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 8
+}
+
+repositories {
+    maven { name = 'JitPack'; url = 'https://jitpack.io/' }
+    maven { name = 'Ornithe'; url = 'https://maven.ornithemc.net/releases' }
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    maven { name = 'SpongePowered'; url = 'https://repo.spongepowered.org/repository/maven-public/' }
+    mavenCentral()
+}
+
+configurations {
+    coreEmbed
+    riftCompile
+    toolClasspath
+    calamusMappings
+}
+
+sourceSets {
+    tools {
+        java.srcDirs = ['src/tools/java']
+        compileClasspath = configurations.toolClasspath
+        runtimeClasspath = output + configurations.toolClasspath
+    }
+}
+
+dependencies {
+    riftCompile('com.github.DimensionalDevelopment:Rift:v1.0.4-106') { transitive = false }
+    riftCompile('org.spongepowered:mixin:0.8.5') { transitive = false }
+    coreEmbed 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    calamusMappings "net.ornithemc:calamus-intermediary-gen2:${mcVer}:v2"
+
+    toolClasspath 'net.fabricmc:tiny-remapper:0.12.3'
+    toolClasspath 'org.ow2.asm:asm:9.9.1'
+    toolClasspath 'org.ow2.asm:asm-commons:9.9.1'
+    toolClasspath 'org.ow2.asm:asm-tree:9.9.1'
+}
+
+def ornitheLibs = file('../ornithe/build/libs')
+def finalJar = layout.buildDirectory.file("libs/pockethome-mc${mcVer}-rift-${version}.jar")
+def coreJar = configurations.coreEmbed
+
+tasks.named('compileJava').configure {
+    // Compiled separately against remapped PocketHomeMod + Rift JAR inside packageRift
+    enabled = false
+}
+
+tasks.register('packageRift', JavaExec) {
+    dependsOn tasks.named('compileToolsJava'), configurations.riftCompile, configurations.calamusMappings, configurations.coreEmbed
+    classpath = sourceSets.tools.runtimeClasspath
+    mainClass = 'RiftPackager'
+    outputs.file finalJar
+    doFirst {
+        def ornJar = fileTree(ornitheLibs) {
+            include "pockethome-mc${mcVer}-ornithe-*.jar"
+            exclude '*-sources.jar', '*-dev.jar'
+        }.files.sort { -it.lastModified() }.find { true }
+        if (ornJar == null) {
+            throw new GradleException("Missing built Ornithe JAR in ${ornitheLibs} for MC ${mcVer}; build mc-1.13.2/ornithe first.")
+        }
+        def loomMerged = new File(gradle.gradleUserHomeDir, "caches/fabric-loom/${mcVer}/minecraft-merged.jar")
+        def riftJar = configurations.riftCompile.files.find { it.name.startsWith('Rift-') }
+        def mixinJar = configurations.riftCompile.files.find { it.name.startsWith('mixin-') }
+        def mappingsJar = configurations.calamusMappings.singleFile
+        def coreFile = coreJar.singleFile
+        args = [
+            ornJar.absolutePath,
+            coreFile.absolutePath,
+            mappingsJar.absolutePath,
+            loomMerged.absolutePath,
+            riftJar.absolutePath,
+            mixinJar.absolutePath,
+            file('src/main/java/io/github/ipoleksenko/pockethome/mc1132/rift/PocketHomeRiftInit.java').absolutePath,
+            file('src/main/resources').absolutePath,
+            file('../../../assets-shared/logo/pockethome-icon-256.png').absolutePath,
+            file('../../../assets-shared/lang/en_us.json').absolutePath,
+            file('../../../LICENSE').absolutePath,
+            finalJar.get().asFile.absolutePath,
+            mcVer
+        ]
+    }
+}
+
+tasks.named('jar').configure { enabled = false }
+tasks.named('assemble').configure { dependsOn tasks.named('packageRift') }

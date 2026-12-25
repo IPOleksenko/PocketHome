@@ -1,0 +1,2 @@
+rootProject.name = 'pockethome-mc1.13.2-rift'
+includeBuild '../../../core'

@@ -1,0 +1,127 @@
+plugins {
+    id 'java-library'
+    id 'net.minecraftforge.gradle' version '7.0.42'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def fgVer = resolveForge(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-forge"
+
+base {
+    archivesName = "pockethome-mc${mcVer}-forge"
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src/main/java', '../../../shared-mc/unobfuscated/src/main/java']
+        resources.srcDirs = ['src/main/resources', '../../../shared-mc/unobfuscated/src/main/resources']
+    }
+}
+
+// ForgeGradle 7 SlimeLauncher scans resourcesDir and classesDir separately unless merged
+sourceSets.configureEach { ss ->
+    ss.output.resourcesDir = ss.java.destinationDirectory
+}
+
+minecraft {
+    runs {
+        client {
+            workingDir = layout.projectDirectory.dir('run/client')
+            client = true
+            systemProperty 'forge.logging.console.level', 'info'
+        }
+    }
+}
+
+repositories {
+    maven minecraft.mavenizer
+    maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net/' }
+    maven { name = 'SpongePowered'; url = 'https://repo.spongepowered.org/repository/maven-public/' }
+    mavenCentral()
+}
+
+configurations {
+    embedCore
+    implementation.extendsFrom(embedCore)
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${fgVer}")
+    embedCore 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+def generatedPackDir = layout.buildDirectory.dir('generated/packmcmeta')
+def generatePackMcmeta = tasks.register('generatePackMcmeta') {
+    inputs.property 'mcVersion', mcVer
+    outputs.dir generatedPackDir
+    doLast {
+        def outDir = generatedPackDir.get().asFile
+        outDir.mkdirs()
+        def dataMajor = 129
+        def dataMinor = 0
+        def found = false
+        for (File f : configurations.compileClasspath.files) {
+            if (!f.name.endsWith('.jar') || !f.exists()) continue
+            try {
+                new java.util.zip.ZipFile(f).withCloseable { zf ->
+                    def entry = zf.getEntry('version.json')
+                    if (entry != null) {
+                        def json = new groovy.json.JsonSlurper().parse(zf.getInputStream(entry))
+                        if (json.pack_version?.data_major != null) {
+                            dataMajor = (json.pack_version.data_major as int)
+                            dataMinor = (json.pack_version.data_minor ?: 0) as int
+                            found = true
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            if (found) break
+        }
+        def minFmt = dataMinor > 0 ? "[${dataMajor}, ${dataMinor}]" : "${dataMajor}"
+        new File(outDir, 'pack.mcmeta').setText("""{
+  "pack": {
+    "description": "PocketHome resources",
+    "min_format": ${minFmt},
+    "max_format": ${dataMajor}
+  }
+}
+""", 'UTF-8')
+        logger.lifecycle("[PocketHome] Generated pack.mcmeta for MC ${mcVer} (foundVersionJson=${found}, data=${dataMajor}.${dataMinor})")
+    }
+}
+
+processResources {
+    dependsOn generatePackMcmeta
+    inputs.property 'version', project.version
+    from(generatedPackDir)
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('META-INF/mods.toml') { expand 'version': project.version }
+}
+
+jar {
+    manifest { attributes(['MixinConfigs': 'pockethome.mixins.json']) }
+    from({ configurations.embedCore.collect { it.isDirectory() ? it : zipTree(it) } }) { exclude 'META-INF/MANIFEST.MF' }
+    from('../../../LICENSE') { rename { "${it}_pockethome" } }
+}
+
+tasks.withType(JavaExec).configureEach {
+    if (name == 'runClient') {
+        systemProperty 'net.minecraftforge.launcher.skip.assets', 'true'
+    }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer, 'forge', fgVer)

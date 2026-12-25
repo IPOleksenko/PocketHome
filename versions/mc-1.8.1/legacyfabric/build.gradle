@@ -1,0 +1,69 @@
+plugins {
+    id 'java'
+    id 'fabric-loom' version '1.15.5'
+    id 'legacy-looming' version '1.15.3'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def loaderVer = resolveFabricLoader(mcVer)
+def yarnBuild = resolveLegacyYarn(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-legacyfabric"
+base { archivesName = "pockethome-mc${mcVer}-legacyfabric" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+def base122 = file('../../mc-1.12.2/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def base89 = file('../../mc-1.8.9/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def base8 = file('../../mc-1.8/legacyfabric/src/main/java').toPath().toAbsolutePath().normalize()
+def ov89 = ['DimensionTypeMixin.java', 'PocketHomeBiome1122LF.java', 'PocketHomeBiomeSource1122LF.java', 'PocketHomeChunkGenerator1122LF.java', 'PocketHomeDimension1122LF.java', 'PocketHomeCommand1122LF.java', 'PocketHomeServerManager1122LF.java'] as Set
+def ov8 = ['PocketHomeCommand1122LF.java', 'PocketHomeServerManager1122LF.java'] as Set
+def ov81 = ['PocketHomeServerManager1122LF.java'] as Set
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java', '../../mc-1.8/legacyfabric/src/main/java', '../../mc-1.8.9/legacyfabric/src/main/java', '../../mc-1.12.2/legacyfabric/src/main/java']
+            exclude { elem ->
+                if (elem.isDirectory()) return false
+                def p = elem.file.toPath().toAbsolutePath().normalize()
+                if (p.startsWith(base8) && ov81.contains(elem.name)) return true
+                if (p.startsWith(base89) && ov8.contains(elem.name)) return true
+                if (p.startsWith(base122) && (ov89.contains(elem.name) || ov8.contains(elem.name))) return true
+                return false
+            }
+        }
+        resources {
+            srcDirs = ['../../mc-1.8.9/legacyfabric/src/main/resources', '../../mc-1.12.2/legacyfabric/src/main/resources']
+            exclude { elem -> elem.file.toPath().toAbsolutePath().normalize().toString().contains('mc-1.12.2') && elem.name == 'pockethome.mixins.json' }
+        }
+    }
+}
+
+repositories {
+    maven { name = 'LegacyFabric'; url = 'https://maven.legacyfabric.net/' }
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVer}"
+    mappings legacy.yarn(mcVer, yarnBuild)
+    modImplementation "net.fabricmc:fabric-loader:${loaderVer}"
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    include 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang-legacy') { into 'assets/pockethome/lang' }
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer)
+packageDualLegacyLang(tasks.named('jar').get())

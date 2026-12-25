@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 512" width="1024" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070d18"/>
+      <stop offset="48%" stop-color="#112038"/>
+      <stop offset="100%" stop-color="#0a1626"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="24%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#6fffe9" stop-opacity="0.5"/>
+      <stop offset="52%" stop-color="#1b9aaa" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0a1626" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rightAura" cx="76%" cy="50%" r="32%">
+      <stop offset="0%" stop-color="#38d9e8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0a1626" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a8fffa"/>
+      <stop offset="50%" stop-color="#38d9e8"/>
+      <stop offset="100%" stop-color="#1a85a8"/>
+    </linearGradient>
+    <linearGradient id="roofL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffbe76"/>
+      <stop offset="100%" stop-color="#e57a3c"/>
+    </linearGradient>
+    <linearGradient id="roofR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d96b34"/>
+      <stop offset="100%" stop-color="#a64222"/>
+    </linearGradient>
+    <linearGradient id="wallL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f0dcc0"/>
+      <stop offset="100%" stop-color="#ceb089"/>
+    </linearGradient>
+    <linearGradient id="wallR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c4a47f"/>
+      <stop offset="100%" stop-color="#9e7f5d"/>
+    </linearGradient>
+    <linearGradient id="bedTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5d6878"/>
+      <stop offset="100%" stop-color="#3b4350"/>
+    </linearGradient>
+    <linearGradient id="bedL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#48515e"/>
+      <stop offset="100%" stop-color="#272d36"/>
+    </linearGradient>
+    <linearGradient id="bedR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2f3641"/>
+      <stop offset="100%" stop-color="#171b22"/>
+    </linearGradient>
+    <linearGradient id="wordCyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c4fffe"/>
+      <stop offset="100%" stop-color="#3cd7e8"/>
+    </linearGradient>
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="512" fill="url(#bg)"/>
+  <rect width="1024" height="512" fill="url(#aura)"/>
+  <rect width="1024" height="512" fill="url(#rightAura)"/>
+
+  <!-- Subtle cubic void particles -->
+  <g fill="#9ff7ff">
+    <rect x="64" y="72" width="8" height="8" opacity="0.4"/>
+    <rect x="470" y="96" width="6" height="6" opacity="0.28"/>
+    <rect x="708" y="84" width="10" height="10" opacity="0.26"/>
+    <rect x="912" y="106" width="8" height="8" opacity="0.34"/>
+    <rect x="954" y="256" width="10" height="10" opacity="0.24"/>
+    <rect x="858" y="408" width="9" height="9" opacity="0.3"/>
+    <rect x="596" y="418" width="6" height="6" opacity="0.24"/>
+    <rect x="92" y="424" width="7" height="7" opacity="0.32"/>
+  </g>
+
+  <!-- Emblem -->
+  <g transform="translate(26, 48) scale(0.92)">
+    <polygon points="256,50 408,138 408,312 256,400 104,312 104,138"
+             fill="#0a1626" fill-opacity="0.7" stroke="url(#ring)" stroke-width="6.5" stroke-linejoin="round" filter="url(#softGlow)"/>
+    <polygon points="256,66 394,146 394,304 256,384 118,304 118,146"
+             fill="none" stroke="#9bf6ff" stroke-opacity="0.25" stroke-width="2" stroke-linejoin="round"/>
+    <polygon points="122,272 256,348 256,388 122,312" fill="url(#bedL)" stroke="#0f141c" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="256,348 390,272 390,312 256,388" fill="url(#bedR)" stroke="#0f141c" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="256,196 390,272 256,348 122,272" fill="url(#bedTop)" stroke="#141a24" stroke-width="3.5" stroke-linejoin="round"/>
+    <g fill="#191e27" opacity="0.82">
+      <polygon points="138,292 158,303 158,316 138,305"/>
+      <polygon points="172,308 196,322 196,336 172,322"/>
+      <polygon points="214,332 238,346 238,360 214,346"/>
+      <polygon points="274,344 298,330 298,344 274,358"/>
+      <polygon points="318,318 342,304 342,317 318,331"/>
+      <polygon points="356,296 374,286 374,298 356,308"/>
+    </g>
+    <polygon points="256,214 358,272 256,330 154,272" fill="#183242" fill-opacity="0.48" stroke="#6fffe9" stroke-opacity="0.72" stroke-width="2.5"/>
+    <polygon points="186,204 256,244 256,302 186,262" fill="url(#wallL)" stroke="#241c15" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="256,244 326,204 326,262 256,302" fill="url(#wallR)" stroke="#241c15" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="208,244 234,259 234,290 208,275" fill="#ffd166" stroke="#3a2818" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="278,244 306,228 306,254 278,270" fill="#ffe184" stroke="#3a2818" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="164,202 256,128 256,248" fill="url(#roofL)" stroke="#241c15" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="256,128 348,202 256,248" fill="url(#roofR)" stroke="#241c15" stroke-width="3.5" stroke-linejoin="round"/>
+    <polygon points="256,82 269,101 256,120 243,101" fill="#8cfffb" stroke="#ffffff" stroke-width="2" filter="url(#softGlow)"/>
+  </g>
+
+  <!-- Title: ONLY mod name -->
+  <text x="454" y="286" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="800" font-size="92" letter-spacing="1" fill="#f4f9fd">
+    Pocket<tspan fill="url(#wordCyan)" filter="url(#softGlow)">Home</tspan>
+  </text>
+</svg>

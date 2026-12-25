@@ -1,0 +1,156 @@
+name: Full Release Wipe and Rebuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      mc_versions:
+        description: Optional comma-separated Minecraft versions (empty = all live releases)
+        required: false
+        default: ''
+        type: string
+      loaders:
+        description: Optional comma-separated loaders (empty = all supported loaders)
+        required: false
+        default: ''
+        type: string
+      checkpoints_only:
+        description: Only rebuild versions present in versions/
+        required: false
+        default: false
+        type: boolean
+      max_minutes:
+        description: Soft build time budget in minutes before deferring remaining targets
+        required: false
+        default: '300'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pockethome-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: latest
+  RELEASE_TITLE: PocketHome
+  RELEASE_NOTES: Unified PocketHome release for Minecraft Java Edition. Compatible releases and loaders are compiled and appended automatically.
+
+jobs:
+  wipe-and-rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDKs, Gradle, and caches
+        uses: ./.github/actions/setup-toolchain
+
+      - name: Build all versions
+        shell: pwsh
+        env:
+          INPUT_MC_VERSIONS: ${{ inputs.mc_versions }}
+          INPUT_LOADERS: ${{ inputs.loaders }}
+          INPUT_CHECKPOINTS_ONLY: ${{ inputs.checkpoints_only }}
+          INPUT_MAX_MINUTES: ${{ inputs.max_minutes }}
+        run: |
+          if (Test-Path 'dist') {
+              Remove-Item -Recurse -Force 'dist'
+          }
+
+          $maxMinutes = 300
+          if ($env:INPUT_MAX_MINUTES) {
+              $parsed = 0
+              if ([int]::TryParse($env:INPUT_MAX_MINUTES, [ref]$parsed) -and $parsed -gt 0) {
+                  $maxMinutes = $parsed
+              }
+          }
+
+          $params = @{
+              NewestFirst         = $true
+              CollectDist         = $true
+              MaxMinutes          = $maxMinutes
+              SummaryFile         = $env:GITHUB_STEP_SUMMARY
+              FailOnLatestFailure = $true
+          }
+
+          if ($env:INPUT_CHECKPOINTS_ONLY -eq 'true') {
+              $params.CheckpointsOnly = $true
+          }
+          if ($env:INPUT_MC_VERSIONS -and $env:INPUT_MC_VERSIONS.Trim()) {
+              $params.McVersions = @($env:INPUT_MC_VERSIONS.Trim())
+          }
+          if ($env:INPUT_LOADERS -and $env:INPUT_LOADERS.Trim()) {
+              $params.Loaders = @($env:INPUT_LOADERS.Trim())
+          }
+
+          & ./scripts/build-all.ps1 @params
+          exit $LASTEXITCODE
+
+      - name: Delete all files from existing release and upload new ones
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $jars = @(Get-ChildItem -File 'dist' -Filter '*.jar' -ErrorAction SilentlyContinue | Sort-Object Name)
+          if ($jars.Count -eq 0) {
+              throw "No compiled JARs found in dist/; refusing to delete existing assets from release '$tag'."
+          }
+          Write-Host "Prepared $($jars.Count) newly compiled JAR(s) for release '$tag'."
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $json = & gh release view $tag --json assets 2>$null
+          $viewRc = $LASTEXITCODE
+          $ErrorActionPreference = $prevEap
+
+          if ($viewRc -eq 0 -and $json) {
+              $assets = @((($json | ConvertFrom-Json).assets))
+              if ($assets.Count -gt 0) {
+                  foreach ($a in $assets) {
+                      Write-Host "Deleting release asset: $($a.name)"
+                      & gh release delete-asset $tag $a.name --yes
+                      if ($LASTEXITCODE -ne 0) {
+                          throw "Failed to delete asset '$($a.name)' from release '$tag'"
+                      }
+                  }
+                  Write-Host "Deleted $($assets.Count) asset(s) from release '$tag'."
+              } else {
+                  Write-Host "Release '$tag' currently has no assets."
+              }
+          } else {
+              Write-Host "Release '$tag' does not exist yet; creating it..."
+              & gh release create $tag --title $env:RELEASE_TITLE --notes $env:RELEASE_NOTES --latest
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release create '$tag' failed with exit code $LASTEXITCODE"
+              }
+          }
+          $global:LASTEXITCODE = 0
+
+          $batchSize = 20
+          for ($i = 0; $i -lt $jars.Count; $i += $batchSize) {
+              $end = [Math]::Min($i + $batchSize - 1, $jars.Count - 1)
+              $batch = @($jars[$i..$end] | ForEach-Object { $_.FullName })
+              Write-Host "Uploading batch $($i + 1)-$($end + 1) of $($jars.Count) to release '$tag'..."
+              & gh release upload $tag @batch --clobber
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release upload failed for batch $($i + 1)-$($end + 1) with exit code $LASTEXITCODE"
+              }
+          }
+          Write-Host "Uploaded $($jars.Count) JAR(s) to release '$tag'."
+
+          if (Test-Path 'dist/build-report.json') {
+              & ./scripts/update-release-report.ps1 -Tag $tag -Title $env:RELEASE_TITLE -ReportJsonPath 'dist/build-report.json'
+          }
+
+      - name: Save Gradle caches
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            .resolved-versions
+          key: pockethome-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'eras/eras.json') }}-${{ github.run_id }}

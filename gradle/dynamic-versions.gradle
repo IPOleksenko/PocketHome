@@ -1,0 +1,343 @@
+// Shared dynamic version resolver for all PocketHome Gradle builds.
+// Resolves Minecraft, loader, API, Mod Menu, Cloth Config, Forge/NeoForge, and Ornithe Feather
+// dynamically from -P properties (populated by scripts/build-for-version.ps1), live Meta/Maven APIs,
+// or the local .resolved-versions/ cache — with zero hardcoded version literals in build scripts.
+
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def cacheRoot = new File(projectDir, '../../../.resolved-versions')
+cacheRoot.mkdirs()
+
+ext.loadCache = { String key ->
+    File f = new File(cacheRoot, "${key}.json")
+    return f.exists() ? new JsonSlurper().parse(f) : [:]
+}
+
+ext.saveCache = { String key, Map data ->
+    try {
+        File f = new File(cacheRoot, "${key}.json")
+        f.setText(JsonOutput.prettyPrint(JsonOutput.toJson(data)) + '\n', 'UTF-8')
+    } catch (Exception ignored) {
+    }
+}
+
+ext.fetchText = { String url ->
+    def conn = new URL(url).openConnection()
+    conn.setConnectTimeout(15000)
+    conn.setReadTimeout(15000)
+    conn.setRequestProperty('User-Agent', 'PocketHome-DynamicResolver')
+    return conn.inputStream.getText('UTF-8')
+}
+
+ext.fetchMavenVersions = { String metadataUrl ->
+    String xml = ext.fetchText(metadataUrl)
+    return (xml =~ /<version>([^<]+)<\/version>/).collect { it[1] }
+}
+
+ext.compareVersionLike = { String a, String b ->
+    def pa = (a =~ /\d+/).collect { it as long }
+    def pb = (b =~ /\d+/).collect { it as long }
+    int n = Math.max(pa.size(), pb.size())
+    for (int i = 0; i < n; i++) {
+        long va = i < pa.size() ? pa[i] : 0L
+        long vb = i < pb.size() ? pb[i] : 0L
+        if (va != vb) return Long.compare(va, vb)
+    }
+    return a <=> b
+}
+
+ext.pickLatest = { List<String> versions, String regex, boolean allowPre = false ->
+    def matches = versions.findAll { it ==~ regex }
+    if (!allowPre) {
+        def stable = matches.findAll { !(it =~ /(?i)(alpha|beta|rc|snapshot|pre)/) }
+        if (!stable.isEmpty()) matches = stable
+    }
+    if (matches.isEmpty()) return null
+    return matches.max { a, b -> ext.compareVersionLike(a, b) }
+}
+
+ext.resolveCachedOrLive = { String key, String field, Closure<String> fetcher ->
+    boolean offline = gradle.startParameter.offline
+    Map cache = ext.loadCache(key)
+    if (offline && cache[field]) {
+        return cache[field].toString()
+    }
+    try {
+        String val = fetcher.call()
+        if (val) {
+            cache[field] = val
+            ext.saveCache(key, cache)
+            return val
+        }
+    } catch (Exception e) {
+        if (cache[field]) {
+            logger.lifecycle("[PocketHome] Dynamic resolver offline fallback for ${key}.${field} -> ${cache[field]}")
+            return cache[field].toString()
+        }
+        throw new GradleException("Dynamic resolution failed for ${key}.${field}: ${e.message}", e)
+    }
+    if (cache[field]) return cache[field].toString()
+    throw new GradleException("Dynamic resolution returned null for ${key}.${field}")
+}
+
+ext.resolveMcVersion = {
+    if (project.hasProperty('mcVersion') && project.property('mcVersion').toString().trim()) {
+        String req = project.property('mcVersion').toString().trim()
+        if (req.equalsIgnoreCase('latest')) {
+            return ext.resolveCachedOrLive('mojang-latest', 'release') {
+                def manifest = new JsonSlurper().parseText(ext.fetchText('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
+                return manifest.latest.release.toString()
+            }
+        }
+        return req
+    }
+    def folder = projectDir.parentFile?.name ?: ''
+    if (folder.startsWith('mc-')) {
+        return folder.substring(3)
+    }
+    return ext.resolveCachedOrLive('mojang-latest', 'release') {
+        def manifest = new JsonSlurper().parseText(ext.fetchText('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
+        return manifest.latest.release.toString()
+    }
+}
+
+ext.resolveFabricLoader = { String mc ->
+    if (project.hasProperty('loaderVersion')) return project.property('loaderVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-fabric", 'loaderVersion') {
+        def list
+        try {
+            list = new JsonSlurper().parseText(ext.fetchText("https://meta.fabricmc.net/v2/versions/loader/${mc}"))
+        } catch (Exception ignored) {
+            // Historical releases (e.g. MC 1.0.0 under Ornithe) are absent from Fabric Meta game endpoint;
+            // query the loader catalog directly without hardcoding a version.
+            list = new JsonSlurper().parseText(ext.fetchText("https://meta.fabricmc.net/v2/versions/loader"))
+            def stable = list.find { it.stable == true } ?: list.first()
+            return stable.version.toString()
+        }
+        def stable = list.find { it.loader?.stable == true } ?: list.first()
+        return stable.loader.version.toString()
+    }
+}
+
+ext.resolveFabricApi = { String mc ->
+    if (project.hasProperty('apiVersion')) return project.property('apiVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-fabric", 'apiVersion') {
+        def all = ext.fetchMavenVersions('https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml')
+        def exact = ext.pickLatest(all, ".*\\+${java.util.regex.Pattern.quote(mc)}\$", false)
+        if (exact != null) return exact
+        def m = (mc =~ /^(\d+\.\d+)/)
+        if (m.find()) {
+            return ext.pickLatest(all, ".*\\+${java.util.regex.Pattern.quote(m.group(1))}(\\.\\d+)?\$", false)
+        }
+        return null
+    }
+}
+
+ext.resolveQuiltLoader = { String mc ->
+    if (project.hasProperty('loaderVersion')) return project.property('loaderVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-quilt", 'loaderVersion') {
+        def list = new JsonSlurper().parseText(ext.fetchText("https://meta.quiltmc.org/v3/versions/loader/${mc}"))
+        def all = list.collect { it.loader.version.toString() }
+        return ext.pickLatest(all, '^\\d+\\.\\d+\\.\\d+.*$', false) ?: list.first().loader.version.toString()
+    }
+}
+
+ext.resolveNeoForge = { String mc ->
+    if (project.hasProperty('loaderVersion')) return project.property('loaderVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-neoforge", 'loaderVersion') {
+        def all = ext.fetchMavenVersions('https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml')
+        def m = (mc =~ /^1\.(\d+)\.(\d+)$/)
+        def m2 = (mc =~ /^1\.(\d+)$/)
+        def m3 = (mc =~ /^(\d+)\.(\d+)$/)
+        String prefix = m.matches() ? "${m.group(1)}\\.${m.group(2)}\\." : (m2.matches() ? "${m2.group(1)}\\.0\\." : (m3.matches() && m3.group(1).toInteger() >= 26 ? "${m3.group(1)}\\.${m3.group(2)}\\.0\\." : "${java.util.regex.Pattern.quote(mc)}\\."))
+        def found = ext.pickLatest(all, "^${prefix}.*", true)
+        if (found == null && m3.matches()) {
+            found = ext.pickLatest(all, "^${java.util.regex.Pattern.quote(mc)}\\..*", true)
+        }
+        return found
+    }
+}
+
+ext.resolveForge = { String mc ->
+    if (project.hasProperty('loaderVersion')) return project.property('loaderVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-forge", 'loaderVersion') {
+        def all = ext.fetchMavenVersions('https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml')
+        return ext.pickLatest(all, "^${java.util.regex.Pattern.quote(mc)}-.*", false)
+    }
+}
+
+ext.resolveMcpStable = { String mc ->
+    if (project.hasProperty('mcpVersion')) return project.property('mcpVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-forge", 'mcpVersion') {
+        def all = ext.fetchMavenVersions('https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_stable/maven-metadata.xml')
+        def exact = ext.pickLatest(all, "^\\d+-${java.util.regex.Pattern.quote(mc)}\$", false)
+        if (exact != null) return exact
+        def m = (mc =~ /^(\d+\.\d+)/)
+        if (m.find()) {
+            String majMin = m.group(1)
+            def line = ext.pickLatest(all, "^\\d+-${java.util.regex.Pattern.quote(majMin)}(\\.\\d+)?\$", false)
+            if (line != null) return line
+        }
+        return null
+    }
+}
+
+ext.resolveMcpSnapshot = { String mc ->
+    if (project.hasProperty('mcpVersion')) return project.property('mcpVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-forge", 'mcpSnapshot') {
+        def all = ext.fetchMavenVersions('https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_snapshot/maven-metadata.xml')
+        def exact = ext.pickLatest(all, "^\\d+-${java.util.regex.Pattern.quote(mc)}\$", false)
+        if (exact != null) return exact
+        def m = (mc =~ /^(\d+\.\d+)/)
+        if (m.find()) {
+            String majMin = m.group(1)
+            def line = ext.pickLatest(all, "^\\d+-${java.util.regex.Pattern.quote(majMin)}(\\.\\d+)?\$", false)
+            if (line != null) return line
+        }
+        return null
+    }
+}
+
+ext.resolveFabricYarn = { String mc ->
+    if (project.hasProperty('yarnVersion')) return project.property('yarnVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-fabric", 'yarnVersion') {
+        def list = new JsonSlurper().parseText(ext.fetchText("https://meta.fabricmc.net/v2/versions/yarn/${mc}"))
+        return list.first().version.toString()
+    }
+}
+
+ext.resolveLegacyNeoForge = { String mc ->
+    if (project.hasProperty('loaderVersion')) return project.property('loaderVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-neoforge", 'loaderVersion') {
+        def all = ext.fetchMavenVersions('https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml')
+        return ext.pickLatest(all, "^${java.util.regex.Pattern.quote(mc)}-.*", false)
+    }
+}
+
+ext.resolveLegacyFabricApi = { String mc ->
+    if (project.hasProperty('apiVersion') && project.property('apiVersion').toString().trim()) {
+        return project.property('apiVersion').toString().trim()
+    }
+    try {
+        return ext.resolveCachedOrLive("${mc}-legacyfabric", 'apiVersion') {
+            def all = ext.fetchMavenVersions('https://maven.legacyfabric.net/net/legacyfabric/legacy-fabric-api/legacy-fabric-api/maven-metadata.xml')
+            return ext.pickLatest(all, ".*\\+${java.util.regex.Pattern.quote(mc)}\$", false)
+        }
+    } catch (Exception ignored) {
+        return null
+    }
+}
+
+ext.resolveLegacyYarn = { String mc ->
+    if (project.hasProperty('yarnVersion')) return project.property('yarnVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-legacyfabric", 'yarnVersion') {
+        def list = new JsonSlurper().parseText(ext.fetchText("https://meta.legacyfabric.net/v2/versions/yarn/${mc}"))
+        return list.first().build.toString()
+    }
+}
+
+ext.resolveFeatherGen2 = { String mc ->
+    if (project.hasProperty('featherVersion')) return project.property('featherVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-ornithe", 'featherBuild') {
+        def all = ext.fetchMavenVersions('https://maven.ornithemc.net/releases/net/ornithemc/feather-gen2/maven-metadata.xml')
+        String full = ext.pickLatest(all, "^${java.util.regex.Pattern.quote(mc)}\\+build\\.\\d+\$", true)
+        def m = (full =~ /build\.(\d+)$/)
+        return m.find() ? m.group(1) : '2'
+    }
+}
+
+ext.resolveClothConfig = { String mc ->
+    if (project.hasProperty('clothVersion')) return project.property('clothVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-fabric", 'clothVersion') {
+        String enc = URLEncoder.encode('["' + mc + '"]', 'UTF-8')
+        String ld = URLEncoder.encode('["fabric"]', 'UTF-8')
+        def list = new JsonSlurper().parseText(ext.fetchText("https://api.modrinth.com/v2/project/cloth-config/version?loaders=${ld}&game_versions=${enc}"))
+        if (list && !list.isEmpty()) {
+            String raw = list[0].version_number.toString()
+            return raw.replaceAll('\\+fabric$', '').replaceAll('\\+neoforge$', '')
+        }
+        return null
+    }
+}
+
+ext.resolveModMenu = { String mc ->
+    if (project.hasProperty('modMenuVersion')) return project.property('modMenuVersion').toString()
+    return ext.resolveCachedOrLive("${mc}-fabric", 'modMenuVersion') {
+        String enc = URLEncoder.encode('["' + mc + '"]', 'UTF-8')
+        String ld = URLEncoder.encode('["fabric"]', 'UTF-8')
+        def list = new JsonSlurper().parseText(ext.fetchText("https://api.modrinth.com/v2/project/modmenu/version?loaders=${ld}&game_versions=${enc}"))
+        if (list && !list.isEmpty()) {
+            return list[0].version_number.toString()
+        }
+        return null
+    }
+}
+
+ext.patchProcessResourcesMetadata = { Task prTask, String mcVer, String loaderKind = '', String loaderVer = '' ->
+    prTask.inputs.property('phMetaMc', mcVer)
+    prTask.inputs.property('phMetaLoader', loaderKind)
+    prTask.inputs.property('phMetaLoaderVer', loaderVer)
+    def javaRel = prTask.project.tasks.named('compileJava').get().options.release.getOrNull()
+    prTask.doLast {
+        File outDir = prTask.destinationDir
+        if (outDir == null || !outDir.exists()) return
+        File fmj = new File(outDir, 'fabric.mod.json')
+        if (fmj.exists()) {
+            String txt = fmj.getText('UTF-8')
+            txt = txt.replaceFirst(/"minecraft"\s*:\s*"[^"]+"/, "\"minecraft\": \"${mcVer}\"")
+            if (javaRel != null) {
+                txt = txt.replaceFirst(/"java"\s*:\s*"[^"]+"/, "\"java\": \">=${javaRel}\"")
+            }
+            fmj.setText(txt, 'UTF-8')
+        }
+        File qmj = new File(outDir, 'quilt.mod.json')
+        if (qmj.exists()) {
+            String txt = qmj.getText('UTF-8')
+            txt = txt.replaceFirst(/(?s)("id"\s*:\s*"minecraft"\s*,\s*"versions"\s*:\s*)"[^"]+"/, "\$1\"${mcVer}\"")
+            if (javaRel != null) {
+                txt = txt.replaceFirst(/(?s)("id"\s*:\s*"java"\s*,\s*"versions"\s*:\s*)"[^"]+"/, "\$1\">=${javaRel}\"")
+            }
+            qmj.setText(txt, 'UTF-8')
+        }
+        File fmt = new File(outDir, 'META-INF/mods.toml')
+        if (fmt.exists()) {
+            String txt = fmt.getText('UTF-8')
+            if (loaderKind == 'forge' && loaderVer) {
+                def m = (loaderVer =~ /-(\d+)\./)
+                String maj = m.find() ? m.group(1) : ((loaderVer =~ /^(\d+)\./).with { it.find() ? it.group(1) : '1' })
+                txt = txt.replaceFirst(/(?m)^loaderVersion\s*=\s*"[^"]+"/, "loaderVersion=\"[${maj},)\"")
+                txt = txt.replaceFirst(/(?s)(modId\s*=\s*"forge".*?versionRange\s*=\s*)"[^"]+"/, "\$1\"[${maj},)\"")
+            }
+            txt = txt.replaceFirst(/(?s)(modId\s*=\s*"minecraft".*?versionRange\s*=\s*)"[^"]+"/, "\$1\"[${mcVer}]\"")
+            fmt.setText(txt, 'UTF-8')
+        }
+        File nmt = new File(outDir, 'META-INF/neoforge.mods.toml')
+        if (nmt.exists()) {
+            String txt = nmt.getText('UTF-8')
+            if (loaderVer) {
+                def m = (loaderVer =~ /^(\d+\.\d+)/)
+                if (m.find()) {
+                    txt = txt.replaceFirst(/(?s)(modId\s*=\s*"neoforge".*?versionRange\s*=\s*)"[^"]+"/, "\$1\"[${m.group(1)},)\"")
+                }
+            }
+            txt = txt.replaceFirst(/(?s)(modId\s*=\s*"minecraft".*?versionRange\s*=\s*)"[^"]+"/, "\$1\"[${mcVer}]\"")
+            nmt.setText(txt, 'UTF-8')
+        }
+    }
+}
+
+// Writes BOTH en_US.lang (MC 1.0-1.10.2) and en_us.lang (MC 1.11-1.12.2) directly into the JAR zip
+// so Windows NTFS case-insensitivity never collapses one case over the other.
+ext.packageDualLegacyLang = { Task jarTask ->
+    jarTask.duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    File src = new File(projectDir, '../../../assets-shared/lang-legacy/en_us.lang')
+    jarTask.from(src) {
+        into 'assets/pockethome/lang'
+        rename { 'en_US.lang' }
+    }
+    jarTask.from(src) {
+        into 'assets/pockethome/lang'
+        rename { 'en_us.lang' }
+    }
+}

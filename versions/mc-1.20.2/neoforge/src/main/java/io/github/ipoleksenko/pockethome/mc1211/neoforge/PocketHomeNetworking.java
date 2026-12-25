@@ -1,0 +1,79 @@
+package io.github.ipoleksenko.pockethome.mc1211.neoforge;
+
+import io.github.ipoleksenko.pockethome.core.PocketHomeConstants;
+import io.github.ipoleksenko.pockethome.core.config.PocketHomeConfig;
+import io.github.ipoleksenko.pockethome.mc1211.neoforge.client.PocketHomeClient;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.PlayNetworkDirection;
+import net.neoforged.neoforge.network.NetworkEvent;
+import net.neoforged.neoforge.network.NetworkRegistry;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.simple.SimpleChannel;
+
+/**
+ * NeoForge 20.2 (MC 1.20.2) SimpleChannel networking.
+ */
+public final class PocketHomeNetworking {
+    private static final String PROTOCOL = "1";
+    public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+        new ResourceLocation(PocketHomeConstants.MOD_ID, "main"),
+        () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals
+    );
+    private static boolean registered = false;
+
+    public static void register() {
+        if (registered) return;
+        registered = true;
+        int id = 0;
+        CHANNEL.messageBuilder(ToggleRequestPacket.class, id++, PlayNetworkDirection.PLAY_TO_SERVER)
+            .encoder((p, buf) -> {})
+            .decoder(buf -> new ToggleRequestPacket())
+            .consumerMainThread((p, ctx) -> {
+                ServerPlayer sp = ctx.getSender();
+                if (sp != null && PocketHomeMod.getActiveLevelManager() != null) {
+                    PocketHomeMod.getActiveLevelManager().requestToggle(sp);
+                }
+            }).add();
+        CHANNEL.messageBuilder(RegisterDimPacket.class, id++, PlayNetworkDirection.PLAY_TO_CLIENT)
+            .encoder((p, buf) -> buf.writeResourceLocation(p.dimId))
+            .decoder(buf -> new RegisterDimPacket(buf.readResourceLocation()))
+            .consumerMainThread((p, ctxSupplier) -> PocketHomeClient.onRegisterDimension(p.dimId))
+            .add();
+        CHANNEL.messageBuilder(ConfigSyncPacket.class, id++, PlayNetworkDirection.PLAY_TO_CLIENT)
+            .encoder((p, buf) -> {
+                buf.writeVarInt(p.maxBuildHeight);
+                buf.writeVarInt(p.platformSize);
+                buf.writeVarInt(p.borderRadiusChunks);
+                buf.writeVarInt(p.teleportDelaySeconds);
+                buf.writeBoolean(p.locked);
+            })
+            .decoder(buf -> new ConfigSyncPacket(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()))
+            .consumerMainThread((p, ctxSupplier) -> {})
+            .add();
+    }
+
+    public static void sendRegisterDimension(ServerPlayer player, ResourceLocation dimId) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new RegisterDimPacket(dimId));
+    }
+
+    public static void sendConfigSync(ServerPlayer player, PocketHomeConfig cfg, boolean locked) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new ConfigSyncPacket(
+            cfg.getMaxBuildHeight(), cfg.getPlatformSize(), cfg.getBorderRadiusChunks(), cfg.getTeleportDelaySeconds(), locked
+        ));
+    }
+
+    public static final class ToggleRequestPacket {}
+    public static final class RegisterDimPacket {
+        public final ResourceLocation dimId;
+        public RegisterDimPacket(ResourceLocation dimId) { this.dimId = dimId; }
+    }
+    public static final class ConfigSyncPacket {
+        public final int maxBuildHeight, platformSize, borderRadiusChunks, teleportDelaySeconds;
+        public final boolean locked;
+        public ConfigSyncPacket(int maxBuildHeight, int platformSize, int borderRadiusChunks, int teleportDelaySeconds, boolean locked) {
+            this.maxBuildHeight = maxBuildHeight; this.platformSize = platformSize;
+            this.borderRadiusChunks = borderRadiusChunks; this.teleportDelaySeconds = teleportDelaySeconds; this.locked = locked;
+        }
+    }
+}

@@ -1,0 +1,15 @@
+pluginManagement {
+    repositories {
+        mavenCentral()
+        maven { url = uri('https://maven.minecraftforge.net') }
+        maven { url = uri('https://nexus.gtnewhorizons.com/repository/public/') }
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'pockethome-mc1.7.10-forge'
+includeBuild '../../../core'

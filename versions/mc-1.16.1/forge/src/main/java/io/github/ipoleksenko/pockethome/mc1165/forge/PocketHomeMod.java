@@ -1,0 +1,159 @@
+package io.github.ipoleksenko.pockethome.mc1165.forge;
+
+import io.github.ipoleksenko.pockethome.core.PocketHomeConstants;
+import io.github.ipoleksenko.pockethome.core.config.PocketHomeConfig;
+import io.github.ipoleksenko.pockethome.core.config.PocketHomeConfigStore;
+import io.github.ipoleksenko.pockethome.core.protection.PocketHomeProtectionPolicy;
+import io.github.ipoleksenko.pockethome.core.security.PocketHomeAccessControl;
+import io.github.ipoleksenko.pockethome.core.teleport.CancelReason;
+import io.github.ipoleksenko.pockethome.core.text.PocketHomeLocalization;
+import io.github.ipoleksenko.pockethome.core.text.PocketHomeMessages;
+import net.minecraft.block.CommandBlockBlock;
+import net.minecraft.command.Commands;
+import net.minecraft.entity.player.ServerPlayerEntity;
+import net.minecraft.item.BlockItem;
+import net.minecraft.util.Direction;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.registry.Registry;
+import net.minecraft.util.text.StringTextComponent;
+import net.minecraft.world.World;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.event.world.BlockEvent;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.event.server.FMLServerStartingEvent;
+import net.minecraftforge.fml.event.server.FMLServerStoppedEvent;
+import net.minecraftforge.fml.event.server.FMLServerStoppingEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraftforge.fml.loading.FMLPaths;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.nio.file.Path;
+
+@Mod(PocketHomeConstants.MOD_ID)
+public final class PocketHomeMod {
+    public static final Logger LOGGER = LogManager.getLogger(PocketHomeConstants.MOD_NAME);
+    public static final int VERSION_TOP_EXCLUSIVE_Y = 256;
+    public static PocketHomeConfigStore CONFIG_STORE;
+    private static volatile PocketHomeLevelManager activeLevelManager;
+
+    public static PocketHomeLevelManager getActiveLevelManager() { return activeLevelManager; }
+
+    public PocketHomeMod() {
+        Path configDir = FMLPaths.CONFIGDIR.get();
+        PocketHomeLocalization.loadOverrides(configDir.resolve(PocketHomeConstants.MOD_ID).resolve("lang"), "en_us");
+        CONFIG_STORE = new PocketHomeConfigStore(configDir.resolve(PocketHomeConstants.CONFIG_FILE_NAME), VERSION_TOP_EXCLUSIVE_Y);
+        try { CONFIG_STORE.loadFromDisk(); } catch (Exception e) { LOGGER.error("[PocketHome] Config load failed", e); }
+
+        FMLJavaModLoadingContext.get().getModEventBus().addListener((FMLCommonSetupEvent e) -> {
+            net.minecraftforge.fml.DeferredWorkQueue.runLater(() -> Registry.register(Registry.CHUNK_GENERATOR_CODEC, new ResourceLocation(PocketHomeConstants.MOD_ID, "void"), PocketHomeChunkGenerator.CODEC));
+            PocketHomeNetworking.register();
+        });
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
+            FMLJavaModLoadingContext.get().getModEventBus().addListener((FMLClientSetupEvent e) ->
+                net.minecraftforge.fml.DeferredWorkQueue.runLater(io.github.ipoleksenko.pockethome.mc1165.forge.client.PocketHomeClient::register))
+        );
+
+        MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) ->
+            e.getDispatcher().register(Commands.literal("pockethome")
+                .executes(ctx -> {
+                    if (ctx.getSource().getEntity() instanceof ServerPlayerEntity && activeLevelManager != null) {
+                        activeLevelManager.requestToggle((ServerPlayerEntity) ctx.getSource().getEntity());
+                        return 1;
+                    }
+                    return 0;
+                })
+                .then(Commands.literal("status").executes(ctx -> {
+                    PocketHomeConfig cfg = CONFIG_STORE.getActiveConfig();
+                    String info = String.format("[PocketHome] Locked=%s | MaxBuild=%d | Platform=%d | BorderR=%d ch | Delay=%ds | Worlds=%d",
+                        CONFIG_STORE.isLocked(), cfg.getMaxBuildHeight(), cfg.getPlatformSize(),
+                        cfg.getBorderRadiusChunks(), cfg.getTeleportDelaySeconds(),
+                        activeLevelManager == null ? 0 : activeLevelManager.getLoadedWorlds().size());
+                    ctx.getSource().sendFeedback(new StringTextComponent(info), false);
+                    return 1;
+                }))
+                .then(Commands.literal("config").then(Commands.literal("set").executes(ctx -> {
+                    ctx.getSource().sendErrorMessage(new StringTextComponent("[PocketHome] " + PocketHomeMessages.CONFIG_LOCKED_EN));
+                    return 0;
+                })))
+            )
+        );
+        MinecraftForge.EVENT_BUS.addListener((FMLServerStartingEvent e) -> {
+            try { CONFIG_STORE.loadFromDisk(); } catch (Exception ignored) {}
+            CONFIG_STORE.lockForActiveWorld();
+            activeLevelManager = new PocketHomeLevelManager(e.getServer());
+        });
+        MinecraftForge.EVENT_BUS.addListener((FMLServerStoppingEvent e) -> {
+            if (activeLevelManager != null) { activeLevelManager.shutdown(); activeLevelManager = null; }
+        });
+        MinecraftForge.EVENT_BUS.addListener((FMLServerStoppedEvent e) -> CONFIG_STORE.unlockAfterWorldStopped());
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> {
+            if (e.phase == TickEvent.Phase.END && activeLevelManager != null) activeLevelManager.onServerTick();
+        });
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> {
+            if (activeLevelManager != null) activeLevelManager.getPendingTeleports().remove(e.getPlayer().getUniqueID());
+        });
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.LeftClickBlock e) -> {
+            if (e.getPlayer() instanceof ServerPlayerEntity && activeLevelManager != null) activeLevelManager.cancelPending((ServerPlayerEntity) e.getPlayer(), CancelReason.ATTACKED);
+            if (PocketHomeLevelManager.isPocketHomeLevel(e.getWorld()) && PocketHomeProtectionPolicy.shouldProtectBedrockBlock(e.getPos().getX(), e.getPos().getY(), e.getPos().getZ(), CONFIG_STORE.getActiveConfig())) {
+                e.setCanceled(true);
+            }
+        });
+        MinecraftForge.EVENT_BUS.addListener((AttackEntityEvent e) -> {
+            if (e.getPlayer() instanceof ServerPlayerEntity && activeLevelManager != null) activeLevelManager.cancelPending((ServerPlayerEntity) e.getPlayer(), CancelReason.ATTACKED);
+        });
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.EntityInteract e) -> {
+            if (e.getPlayer() instanceof ServerPlayerEntity && activeLevelManager != null) activeLevelManager.cancelPending((ServerPlayerEntity) e.getPlayer(), CancelReason.ENTITY_INTERACTION);
+        });
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickItem e) -> {
+            if (e.getPlayer() instanceof ServerPlayerEntity && activeLevelManager != null) activeLevelManager.cancelPending((ServerPlayerEntity) e.getPlayer(), CancelReason.ITEM_USED);
+        });
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock e) -> {
+            if (e.getPlayer() instanceof ServerPlayerEntity && activeLevelManager != null) {
+                ServerPlayerEntity sp = (ServerPlayerEntity) e.getPlayer();
+                activeLevelManager.cancelPending(sp, CancelReason.BLOCK_INTERACTION);
+                if (PocketHomeLevelManager.isPocketHomeLevel(e.getWorld())) {
+                    String dimId = e.getWorld().getDimensionKey().func_240901_a_().toString();
+                    boolean isOwner = PocketHomeAccessControl.isStrictOwnerOfDimension(sp.getUniqueID(), dimId);
+                    boolean isCmd = e.getWorld().getBlockState(e.getPos()).getBlock() instanceof CommandBlockBlock
+                        || (e.getItemStack().getItem() instanceof BlockItem && ((BlockItem) e.getItemStack().getItem()).getBlock() instanceof CommandBlockBlock);
+                    if (isCmd && PocketHomeProtectionPolicy.shouldBlockCommandBlockInteraction(true, isOwner)) {
+                        sp.sendMessage(new StringTextComponent("[PocketHome] " + PocketHomeMessages.COMMAND_BLOCK_OWNER_ONLY_EN), sp.getUniqueID());
+                        e.setCanceled(true);
+                        return;
+                    }
+                    PocketHomeConfig cfg = CONFIG_STORE.getActiveConfig();
+                    int placeY = e.getPos().offset(e.getFace() == null ? Direction.UP : e.getFace()).getY();
+                    if (e.getItemStack().getItem() instanceof BlockItem && PocketHomeProtectionPolicy.isAboveMaxBuildHeight(placeY, cfg)) {
+                        sp.sendMessage(new StringTextComponent("[PocketHome] " + String.format(PocketHomeMessages.BUILD_HEIGHT_LIMIT_EN, cfg.getMaxBuildHeight())), sp.getUniqueID());
+                        e.setCanceled(true);
+                    }
+                }
+            }
+        });
+        MinecraftForge.EVENT_BUS.addListener((BlockEvent.BreakEvent e) -> {
+            if (e.getWorld() instanceof World && PocketHomeLevelManager.isPocketHomeLevel((World) e.getWorld())) {
+                World lvl = (World) e.getWorld();
+                if (PocketHomeProtectionPolicy.shouldProtectBedrockBlock(e.getPos().getX(), e.getPos().getY(), e.getPos().getZ(), CONFIG_STORE.getActiveConfig())) {
+                    e.setCanceled(true);
+                } else if (e.getState().getBlock() instanceof CommandBlockBlock
+                    && !PocketHomeAccessControl.isStrictOwnerOfDimension(e.getPlayer().getUniqueID(), lvl.getDimensionKey().func_240901_a_().toString())) {
+                    if (e.getPlayer() instanceof ServerPlayerEntity) {
+                        ((ServerPlayerEntity) e.getPlayer()).sendMessage(new StringTextComponent("[PocketHome] " + PocketHomeMessages.COMMAND_BLOCK_OWNER_ONLY_EN), e.getPlayer().getUniqueID());
+                    }
+                    e.setCanceled(true);
+                }
+            }
+        });
+        LOGGER.info("[PocketHome] Initialized PocketHome by {} (Forge)", PocketHomeConstants.AUTHOR);
+    }
+}

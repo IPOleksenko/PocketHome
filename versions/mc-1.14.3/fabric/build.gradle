@@ -1,0 +1,40 @@
+plugins {
+    id 'fabric-loom' version '1.15.5'
+    id 'java'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def loaderVer = resolveFabricLoader(mcVer)
+def yarnVer = resolveFabricYarn(mcVer)
+def fapiVer = resolveFabricApi(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-fabric"
+base { archivesName = "pockethome-mc${mcVer}-fabric" }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 8 }
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVer}"
+    mappings "net.fabricmc:yarn:${yarnVer}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${loaderVer}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fapiVer}"
+    implementation 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+    include 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer)

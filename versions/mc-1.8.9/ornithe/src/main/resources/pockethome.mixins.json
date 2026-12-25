@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.ipoleksenko.pockethome.mc1122.ornithe.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "BiomeAccessor",
+    "DimensionMixin",
+    "MinecraftServerMixin",
+    "PlayerManagerMixin",
+    "WorldMixin",
+    "PlayerEntityMixin",
+    "HungerManagerMixin",
+    "ExplosionMixin",
+    "FireBlockMixin",
+    "NaturalSpawnerMixin",
+    "ServerPlayNetworkHandlerMixin"
+  ],
+  "client": [
+    "GameOptionsMixin",
+    "MinecraftClientMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "pockethome",
+  "version": "${version}",
+  "name": "PocketHome",
+  "description": "Private, isolated, UUID-bound persistent void worlds for every player. Press H (configurable) to enter/return.",
+  "authors": ["IPOleksenko"],
+  "license": "MIT",
+  "icon": "assets/pockethome/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.github.ipoleksenko.pockethome.mc1144.ornithe.PocketHomeMod"],
+    "client": ["io.github.ipoleksenko.pockethome.mc1144.ornithe.PocketHomeClient"]
+  },
+  "mixins": ["pockethome.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.14.4"
+  }
+}

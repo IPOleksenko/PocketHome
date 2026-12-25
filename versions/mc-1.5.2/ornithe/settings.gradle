@@ -1,0 +1,12 @@
+pluginManagement {
+    repositories {
+        maven { name = 'Ornithe'; url = 'https://maven.ornithemc.net/releases' }
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+        maven { name = 'Quilt'; url = 'https://maven.quiltmc.org/repository/release' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'pockethome-mc1.5.2-ornithe'
+includeBuild '../../../core'

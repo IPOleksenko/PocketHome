@@ -1,0 +1,70 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+apply from: '../../../gradle/dynamic-versions.gradle'
+
+def mcVer = resolveMcVersion()
+def nfVer = resolveNeoForge(mcVer)
+
+group = 'io.github.ipoleksenko.pockethome'
+version = "1.0.0+mc${mcVer}-neoforge"
+
+base {
+    archivesName = "pockethome-mc${mcVer}-neoforge"
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src/main/java', '../../../shared-mc/unobfuscated/src/main/java']
+        resources.srcDirs = ['src/main/resources', '../../../shared-mc/unobfuscated/src/main/resources']
+    }
+}
+
+neoForge {
+    version = nfVer
+
+    runs {
+        client {
+            client()
+            gameDirectory = file('run/client')
+        }
+    }
+
+    mods {
+        pockethome { sourceSet sourceSets.main }
+    }
+}
+
+configurations {
+    embedCore
+    implementation.extendsFrom(embedCore)
+}
+
+dependencies {
+    embedCore 'io.github.ipoleksenko.pockethome:pockethome-core:1.0.0'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    from('../../../assets-shared/logo/pockethome-icon-256.png') { into 'assets/pockethome'; rename { 'icon.png' } }
+    from('../../../assets-shared/lang') { into 'assets/pockethome/lang' }
+    filesMatching('META-INF/neoforge.mods.toml') { expand 'version': project.version }
+}
+
+jar {
+    from({ configurations.embedCore.collect { it.isDirectory() ? it : zipTree(it) } }) { exclude 'META-INF/MANIFEST.MF' }
+    from('../../../LICENSE') { rename { "${it}_pockethome" } }
+}
+
+patchProcessResourcesMetadata(tasks.named('processResources').get(), mcVer, 'neoforge', nfVer)

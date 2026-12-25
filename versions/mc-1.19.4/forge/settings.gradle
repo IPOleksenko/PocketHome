@@ -1,0 +1,9 @@
+pluginManagement {
+    repositories {
+        maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+rootProject.name = 'pockethome-mc1.19.4-forge'
+includeBuild '../../../core'
