@@ -4,8 +4,8 @@
 
 # PocketHome
 
-**Author:** IPOleksenko  
-**Mod ID:** `pockethome`  
-**License:** MIT
-
 PocketHome gives every player a private, isolated, persistent void world tied to their account UUID.
+
+**Author:** [IPOleksenko](https://github.com/IPOleksenko)  
+**Mod ID:** `pockethome`  
+**License:** [MIT](LICENSE)
