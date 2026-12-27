@@ -108,7 +108,10 @@ runs:
             if [ -z "${paths}" ]; then paths="${p}"; else paths="${paths},${p}"; fi
           fi
         done
-        mkdir -p "${HOME}/.gradle"
+        mkdir -p "${HOME}/.gradle/init.d"
+        if [ -f "gradle/maven-central-mirror.init.gradle" ]; then
+          cp "gradle/maven-central-mirror.init.gradle" "${HOME}/.gradle/init.d/00-maven-central-mirror.gradle"
+        fi
         cat > "${HOME}/.gradle/gradle.properties" <<EOF
         org.gradle.jvmargs=-Xmx3G
         org.gradle.java.installations.auto-detect=true

@@ -1,0 +1,36 @@
+// Prefer Google's official Maven Central mirror ahead of repo.maven.apache.org to avoid HTTP 429
+// rate limits on GitHub Actions shared runner IPs while keeping loader repos ahead of Central.
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def insertMirrorBeforeCentral = { repoHandler ->
+    if (repoHandler == null) return
+    if (repoHandler.findByName('GoogleMavenCentralMirror') != null) return
+    int centralIdx = -1
+    for (int i = 0; i < repoHandler.size(); i++) {
+        def r = repoHandler.get(i)
+        try {
+            if (r.hasProperty('url') && r.url != null && r.url.toString().contains('repo.maven.apache.org')) {
+                centralIdx = i
+                break
+            }
+        } catch (Throwable ignored) {}
+    }
+    def mirror = repoHandler.maven { repo ->
+        repo.name = 'GoogleMavenCentralMirror'
+        repo.url = mirrorUrl
+    }
+    if (centralIdx >= 0 && centralIdx < repoHandler.size()) {
+        repoHandler.remove(mirror)
+        repoHandler.add(centralIdx, mirror)
+    }
+}
+
+gradle.settingsEvaluated { settings ->
+    try { insertMirrorBeforeCentral(settings.pluginManagement.repositories) } catch (Throwable ignored) {}
+    try { insertMirrorBeforeCentral(settings.dependencyResolutionManagement.repositories) } catch (Throwable ignored) {}
+}
+
+gradle.allprojects { project ->
+    try { insertMirrorBeforeCentral(project.buildscript.repositories) } catch (Throwable ignored) {}
+    try { insertMirrorBeforeCentral(project.repositories) } catch (Throwable ignored) {}
+}

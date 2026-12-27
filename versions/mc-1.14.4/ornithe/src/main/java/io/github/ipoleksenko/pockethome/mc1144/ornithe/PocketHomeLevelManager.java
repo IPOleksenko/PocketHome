@@ -187,7 +187,7 @@ public final class PocketHomeLevelManager {
 
             PocketHomeDimensionType dt = PocketHomeDimensionType.getOrRegister(ownerUuid, PocketHomeDimensionType.computeDimensionId(ownerUuid));
             MinecraftServerAccessor acc = (MinecraftServerAccessor) server;
-            ServerWorld serverLevel = new ServerWorld(server, server.m_83603477(), storage, levelData, dt, server.getWorld(DimensionType.OVERWORLD).getProfiler(), NOOP_PROGRESS);
+            ServerWorld serverLevel = new ServerWorld(server, server.getBackgroundExecutor(), storage, levelData, dt, server.getWorld(DimensionType.OVERWORLD).getProfiler(), NOOP_PROGRESS);
             WorldBorder border = serverLevel.getWorldBorder();
             border.setCenter(0.0, 0.0);
             border.setSize(PlatformGeometry.borderDiameterBlocks(cfg.getBorderRadiusChunks()));

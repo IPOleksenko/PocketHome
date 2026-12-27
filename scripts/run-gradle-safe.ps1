@@ -63,6 +63,9 @@ $exitCode = 1
 $maxAttempts = 3
 $transientPattern = 'status code (429|502|503|504)|Too Many Requests|Connection reset|Read timed out'
 
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$mirrorInit = Join-Path (Join-Path $repoRoot 'gradle') 'maven-central-mirror.init.gradle'
+
 for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
     $proc = $null
     $aborted = $false
@@ -73,6 +76,10 @@ for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         if (-not $LogFile -and (Test-Path $stdoutFile)) { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue }
 
         $allArgs = @($GradleArgs)
+        if (Test-Path $mirrorInit) {
+            $allArgs += '--init-script'
+            $allArgs += $mirrorInit
+        }
         if ($JavaHome) {
             $allArgs += "-Dorg.gradle.java.home=$JavaHome"
         }
