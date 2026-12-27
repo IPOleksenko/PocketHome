@@ -54,7 +54,7 @@ public final class PocketHomeMod implements ModInitializer {
         public ServerLevel createServerLevel(MinecraftServer server, Executor executor,
                                              LevelStorageSource.LevelStorageAccess access,
                                              PrimaryLevelData levelData, ResourceKey<Level> levelKey, LevelStem stem) {
-            return new ServerLevel(server, executor, access, levelData, levelKey, stem, false, 0L, List.of(), true, null);
+            return new ServerLevel(server, executor, access, levelData, levelKey, stem, false, 0L, List.of(), false, null);
         }
 
         @Override public LevelStem createPocketStem(Holder<DimensionType> dimType, Holder<Biome> biome) { return new LevelStem(dimType, new PocketHomeChunkGenerator(biome)); }

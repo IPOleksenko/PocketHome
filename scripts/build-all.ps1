@@ -18,6 +18,9 @@ param(
     [switch]$NewestFirst,
     [string[]]$SkipAssets = @(),
     [string]$SkipAssetsFile = '',
+    [string]$PriorReportFile = '',
+    [string]$BaseCommitSha = '',
+    [switch]$ForceRebuild,
     [string]$OnBuiltReleaseTag = '',
     [string]$ReleaseTitle = 'PocketHome',
     [string]$ReleaseNotes = 'Unified PocketHome release for Minecraft Java Edition. Compatible releases and loaders are compiled and appended automatically.',
@@ -82,6 +85,311 @@ function Get-EraFor {
         if ($ge -and $le) { return $era }
     }
     return $eras[$eras.Count - 1]
+}
+
+function Select-LatestMatch {
+    param([string[]]$Versions, [string]$Pattern, [switch]$AllowPreRelease)
+    $filtered = @($Versions | Where-Object { $_ -match $Pattern })
+    if (-not $AllowPreRelease) {
+        $stable = @($filtered | Where-Object { $_ -notmatch '(alpha|beta|rc|snapshot|pre|build\.\d+-rc)' })
+        if ($stable.Count -gt 0) { $filtered = $stable }
+    }
+    if ($filtered.Count -eq 0) { return $null }
+    $best = $filtered[0]
+    for ($i = 1; $i -lt $filtered.Count; $i++) {
+        if ((Compare-SemVerLike -A $filtered[$i] -B $best) -gt 0) {
+            $best = $filtered[$i]
+        }
+    }
+    return $best
+}
+
+function Get-UpstreamLoaderVersion {
+    param([string]$Mc, [string]$Loader)
+    $norm = Normalize-McId $Mc
+    switch ($Loader) {
+        'forge' {
+            return Select-LatestMatch -Versions $forgeAll -Pattern ("^" + [regex]::Escape($norm) + '-')
+        }
+        'neoforge' {
+            $prefix = if ($norm -match '^1\.(\d+)\.(\d+)$') { "$($Matches[1])\.$($Matches[2])\." }
+                      elseif ($norm -match '^1\.(\d+)$') { "$($Matches[1])\.0\." }
+                      elseif ($norm -match '^(\d+)\.(\d+)$' -and [int]$Matches[1] -ge 26) { "$($Matches[1])\.$($Matches[2])\.0\." }
+                      else { [regex]::Escape($norm) + '\.' }
+            $ver = Select-LatestMatch -Versions $nfAll -Pattern "^$prefix" -AllowPreRelease
+            if (-not $ver -and $norm -match '^(\d+)\.(\d+)$') {
+                $ver = Select-LatestMatch -Versions $nfAll -Pattern ("^" + [regex]::Escape($norm) + '\.') -AllowPreRelease
+            }
+            if (-not $ver) {
+                $ver = Select-LatestMatch -Versions $nfLegacyAll -Pattern ("^" + [regex]::Escape($norm) + '-')
+            }
+            return $ver
+        }
+        'ornithe' {
+            $full = Select-LatestMatch -Versions $featherAll -Pattern ("^" + [regex]::Escape($norm) + '\+build\.\d+$') -AllowPreRelease
+            if ($full -match 'build\.(\d+)$') { return $Matches[1] }
+            return $full
+        }
+        default {
+            return $null
+        }
+    }
+}
+
+$script:rootNorm = ([System.IO.Path]::GetFullPath($root)).TrimEnd('\', '/')
+$script:textExts = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($ext in @('.java', '.gradle', '.json', '.mcmeta', '.toml', '.ps1', '.yml', '.yaml', '.properties', '.txt', '.lang', '.cfg')) {
+    $null = $script:textExts.Add($ext)
+}
+$script:fileHashCache = @{}
+$script:dirFilesCache = @{}
+$script:targetDepsCache = @{}
+$script:targetHashCache = @{}
+$script:sha256 = [System.Security.Cryptography.SHA256]::Create()
+
+function Get-RepoRelPath {
+    param([string]$FullPath)
+    $norm = [System.IO.Path]::GetFullPath($FullPath)
+    if ($norm.StartsWith($script:rootNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return ($norm.Substring($script:rootNorm.Length).TrimStart('\', '/') -replace '\\', '/')
+    }
+    return ($norm -replace '\\', '/')
+}
+
+function Get-NormalizedFileHash {
+    param([string]$FullPath)
+    $key = [System.IO.Path]::GetFullPath($FullPath)
+    if ($script:fileHashCache.ContainsKey($key)) { return $script:fileHashCache[$key] }
+    $ext = [System.IO.Path]::GetExtension($key)
+    if ($script:textExts.Contains($ext)) {
+        $txt = [System.IO.File]::ReadAllText($key, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n" -replace "`r", "`n"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($txt)
+    } else {
+        $bytes = [System.IO.File]::ReadAllBytes($key)
+    }
+    $hash = [System.BitConverter]::ToString($script:sha256.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+    $script:fileHashCache[$key] = $hash
+    return $hash
+}
+
+function Get-DirFilesCached {
+    param([string]$DirPath)
+    $key = [System.IO.Path]::GetFullPath($DirPath)
+    if ($script:dirFilesCache.ContainsKey($key)) { return $script:dirFilesCache[$key] }
+    if (-not (Test-Path $key -PathType Container)) {
+        $script:dirFilesCache[$key] = @()
+        return @()
+    }
+    $files = @(Get-ChildItem -Path $key -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $rel = Get-RepoRelPath $_.FullName
+            $rel -notmatch '(^|/)(build|\.gradle|\.resolved-versions|dist)(/|$)'
+        } |
+        ForEach-Object { $_.FullName } |
+        Sort-Object)
+    $script:dirFilesCache[$key] = $files
+    return $files
+}
+
+function Get-TargetInputPaths {
+    param([string]$Mc, [string]$Loader, $Era)
+    $exactRel = "versions/mc-$Mc/$Loader"
+    $exactDir = Join-RelPath -Base $root -Rel $exactRel
+    $adapterDir = if (Test-Path $exactDir) { $exactDir } else { Join-RelPath -Base $root -Rel ([string]$Era.templates.$Loader) }
+    $cacheKey = "$($Era.id)|$Loader|$(Get-RepoRelPath $adapterDir)"
+    if ($script:targetDepsCache.ContainsKey($cacheKey)) { return $script:targetDepsCache[$cacheKey] }
+
+    $dirSet = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    $fileSet = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($gd in @('core', 'assets-shared')) {
+        $p = Join-RelPath -Base $root -Rel $gd
+        if (Test-Path $p -PathType Container) { $null = $dirSet.Add([System.IO.Path]::GetFullPath($p)) }
+    }
+    foreach ($gf in @('gradle/dynamic-versions.gradle', 'scripts/build-for-version.ps1')) {
+        $p = Join-RelPath -Base $root -Rel $gf
+        if (Test-Path $p -PathType Leaf) { $null = $fileSet.Add([System.IO.Path]::GetFullPath($p)) }
+    }
+    $null = $dirSet.Add([System.IO.Path]::GetFullPath($adapterDir))
+
+    $gradlePath = Join-Path $adapterDir 'build.gradle'
+    if (Test-Path $gradlePath -PathType Leaf) {
+        $gradleTxt = [System.IO.File]::ReadAllText($gradlePath, [System.Text.Encoding]::UTF8)
+        $matches = [regex]::Matches($gradleTxt, '[''"]((?:\.\./)+[^''"]+)[''"]')
+        foreach ($m in $matches) {
+            $rawRel = $m.Groups[1].Value
+            try {
+                $candidate = [System.IO.Path]::GetFullPath((Join-Path $adapterDir $rawRel))
+                $repoRel = Get-RepoRelPath $candidate
+                if ($repoRel -match '^(versions|shared-mc)/') {
+                    if (Test-Path $candidate -PathType Container) {
+                        $null = $dirSet.Add($candidate)
+                    } elseif (Test-Path $candidate -PathType Leaf) {
+                        $null = $fileSet.Add($candidate)
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    $result = [ordered]@{
+        Dirs = @($dirSet | ForEach-Object { Get-RepoRelPath $_ } | Sort-Object -Unique)
+        Files = @($fileSet | ForEach-Object { Get-RepoRelPath $_ } | Sort-Object -Unique)
+        FullDirs = @($dirSet | Sort-Object -Unique)
+        FullFiles = @($fileSet | Sort-Object -Unique)
+    }
+    $script:targetDepsCache[$cacheKey] = $result
+    return $result
+}
+
+function Get-TargetSourceHash {
+    param([string]$Mc, [string]$Loader, $Era)
+    $deps = Get-TargetInputPaths -Mc $Mc -Loader $Loader -Era $Era
+    $eraJson = ($Era | ConvertTo-Json -Depth 10 -Compress)
+    $cacheKey = "$($Era.id)|$Loader|" + ($deps.Dirs -join ';') + '|' + ($deps.Files -join ';')
+    if ($script:targetHashCache.ContainsKey($cacheKey)) { return $script:targetHashCache[$cacheKey] }
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append("era:").Append($eraJson).Append("`n")
+    $allFiles = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in $deps.FullFiles) { $null = $allFiles.Add($f) }
+    foreach ($d in $deps.FullDirs) {
+        foreach ($f in (Get-DirFilesCached -DirPath $d)) { $null = $allFiles.Add($f) }
+    }
+    foreach ($f in ($allFiles | Sort-Object { Get-RepoRelPath $_ })) {
+        $rel = Get-RepoRelPath $f
+        [void]$sb.Append($rel).Append(':').Append((Get-NormalizedFileHash -FullPath $f)).Append("`n")
+    }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
+    $hex = [System.BitConverter]::ToString($script:sha256.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+    $script:targetHashCache[$cacheKey] = $hex
+    return $hex
+}
+
+function Get-RebuildReason {
+    param([string]$Mc, [string]$Loader, $Era, [string]$AssetName, [string]$SourceHash, [string]$LoaderVersion)
+    if ($ForceRebuild) { return 'force_rebuild' }
+    if (-not $skipSet.Contains($AssetName)) { return 'missing_asset' }
+
+    $reportKey = "$Mc|$Loader"
+    $prior = if ($reportMap.ContainsKey($reportKey)) { $reportMap[$reportKey] } else { $null }
+    if ($prior -and $prior.status -eq 'FAIL') { return 'prior_failed' }
+
+    if ($prior -and $prior.sourceHash) {
+        if ([string]$prior.sourceHash -ne $SourceHash) { return 'source_changed' }
+        if ($LoaderVersion -and $prior.loaderVersion -and ([string]$prior.loaderVersion -ne $LoaderVersion)) {
+            return "loader_updated:$($prior.loaderVersion)->$LoaderVersion"
+        }
+        return ''
+    }
+
+    if ($script:gitChangedFiles.Count -gt 0) {
+        if ($script:gitChangedFiles.Contains('eras/eras.json')) { return 'git_diff:eras/eras.json' }
+        $deps = Get-TargetInputPaths -Mc $Mc -Loader $Loader -Era $Era
+        foreach ($changed in $script:gitChangedFiles) {
+            foreach ($f in $deps.Files) {
+                if ($changed -ieq $f) { return "git_diff:$changed" }
+            }
+            foreach ($d in $deps.Dirs) {
+                $prefix = $d.TrimEnd('/') + '/'
+                if ($changed.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -or $changed -ieq $d) {
+                    return "git_diff:$changed"
+                }
+            }
+        }
+    }
+    return ''
+}
+
+function Load-PriorReportState {
+    param([string]$Tag)
+    if ($PriorReportFile -and (Test-Path $PriorReportFile)) {
+        try {
+            $parsed = Get-Content $PriorReportFile -Raw | ConvertFrom-Json
+            $arr = if ($parsed -is [array]) { $parsed } elseif ($null -ne $parsed) { @($parsed) } else { @() }
+            foreach ($e in $arr) {
+                if (-not $e.mc -or -not $e.loader) { continue }
+                $k = "$($e.mc)|$($e.loader)"
+                $reportMap[$k] = [ordered]@{
+                    mc = [string]$e.mc
+                    loader = [string]$e.loader
+                    era = [string]$e.era
+                    status = [string]$e.status
+                    seconds = if ($null -ne $e.seconds) { [double]$e.seconds } else { 0.0 }
+                    error = [string]$e.error
+                    artifact = [string]$e.artifact
+                    updatedUtc = [string]$e.updatedUtc
+                    commitSha = [string]$e.commitSha
+                    sourceHash = if ($e.PSObject.Properties['sourceHash']) { [string]$e.sourceHash } else { '' }
+                    loaderVersion = if ($e.PSObject.Properties['loaderVersion']) { [string]$e.loaderVersion } else { '' }
+                }
+            }
+            Write-Host "[report] Loaded $($reportMap.Count) prior entry(ies) from $PriorReportFile."
+        } catch {
+            Write-Warning "[report] Could not parse prior report file $PriorReportFile : $($_.Exception.Message)"
+        }
+    }
+
+    if ($Tag -and $script:releaseExists -and $reportMap.Count -eq 0) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $prevBodyJson = & gh release view $Tag --json body 2>$null
+        $dlRc = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($dlRc -eq 0 -and $prevBodyJson) {
+            try {
+                $prevBody = [string](($prevBodyJson | ConvertFrom-Json).body)
+                if (-not $script:effectiveBaseCommit -and $prevBody -match '\|\s*\*\*Commit\*\*\s*\|\s*`([0-9a-fA-F]{7,40})`\s*\|') {
+                    $script:effectiveBaseCommit = $Matches[1]
+                }
+                foreach ($line in ($prevBody -split "`r?`n")) {
+                    if ($line -match '^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+\.jar)`\s*\|\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|\s*$') {
+                        $pmc = $Matches[1]; $pld = $Matches[2]; $pera = $Matches[3]; $pfile = $Matches[4]
+                        $psecRaw = $Matches[5].Trim() -replace 's$',''
+                        $psec = 0.0
+                        [void][double]::TryParse($psecRaw, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$psec)
+                        $pupd = $Matches[6]
+                        $reportMap["$pmc|$pld"] = [ordered]@{
+                            mc = $pmc; loader = $pld; era = $pera; status = 'UPLOADED'
+                            seconds = $psec; error = ''; artifact = $pfile; updatedUtc = $pupd
+                            commitSha = $script:effectiveBaseCommit; sourceHash = ''; loaderVersion = ''
+                        }
+                    }
+                    elseif ($line -match '^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*$') {
+                        $pmc = $Matches[1]; $pld = $Matches[2]; $pera = $Matches[3]; $perr = $Matches[4]
+                        if (-not $reportMap.ContainsKey("$pmc|$pld")) {
+                            $reportMap["$pmc|$pld"] = [ordered]@{
+                                mc = $pmc; loader = $pld; era = $pera; status = 'FAIL'
+                                seconds = 0; error = $perr; artifact = ''; updatedUtc = ''
+                                commitSha = ''; sourceHash = ''; loaderVersion = ''
+                            }
+                        }
+                    }
+                }
+                Write-Host "[report] Parsed $($reportMap.Count) prior entry(ies) from release '$Tag' description (baseCommit='$($script:effectiveBaseCommit)')."
+            } catch {
+                Write-Warning "[report] Could not parse prior release body: $($_.Exception.Message)"
+            }
+        }
+        $global:LASTEXITCODE = 0
+    }
+
+    if ($script:effectiveBaseCommit) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $diffOut = & git -C $root diff --name-only "$($script:effectiveBaseCommit)..HEAD" 2>$null
+        $diffRc = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $global:LASTEXITCODE = 0
+        if ($diffRc -eq 0 -and $diffOut) {
+            foreach ($line in $diffOut) {
+                $norm = ($line.Trim() -replace '\\', '/')
+                if ($norm) { $null = $script:gitChangedFiles.Add($norm) }
+            }
+            Write-Host "[report] Loaded $($script:gitChangedFiles.Count) changed path(s) from git diff $($script:effectiveBaseCommit)..HEAD."
+        } else {
+            Write-Warning "[report] Could not compute git diff from '$($script:effectiveBaseCommit)..HEAD' (rc=$diffRc)."
+        }
+    }
 }
 
 function Normalize-McId {
@@ -202,26 +510,53 @@ foreach ($rawMc in $selectedVersions) {
 $matrixFile = Join-Path $cacheDir 'discovered-matrix.json'
 [System.IO.File]::WriteAllText($matrixFile, (($matrix | ConvertTo-Json -Depth 5) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 
+$reportMap = New-Object 'System.Collections.Generic.Dictionary[string, object]' ([System.StringComparer]::OrdinalIgnoreCase)
+$script:effectiveBaseCommit = $BaseCommitSha.Trim()
+$script:gitChangedFiles = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+$script:releaseExists = $false
+if ($OnBuiltReleaseTag) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & gh release view $OnBuiltReleaseTag 1>$null 2>$null
+    $script:releaseExists = ($LASTEXITCODE -eq 0)
+    $global:LASTEXITCODE = 0
+    $ErrorActionPreference = $prevEap
+}
+Load-PriorReportState -Tag $OnBuiltReleaseTag
+
 $totalPairs = 0
 $pendingPairs = 0
 $skippedInit = 0
-Write-Host "=== DISCOVERED LIVE MATRIX (latest=$latestRelease, releases=$($matrix.Count), existingAssets=$($skipSet.Count)) ==="
+Write-Host "=== DISCOVERED LIVE MATRIX (latest=$latestRelease, releases=$($matrix.Count), existingAssets=$($skipSet.Count), priorReport=$($reportMap.Count)) ==="
 foreach ($row in $matrix) {
+    $era = Get-EraFor $row.mcVersion
     $totalPairs += $row.loaders.Count
-    $missingLoaders = @()
+    $pendingLoaders = @()
+    $rowReasons = @{}
+    $rowHashes = @{}
+    $rowLoaderVers = @{}
     foreach ($ld in $row.loaders) {
         $assetName = "pockethome-mc$($row.mcVersion)-$ld.jar"
-        if ($skipSet.Contains($assetName)) {
-            $skippedInit++
-        } else {
-            $missingLoaders += $ld
+        $sHash = Get-TargetSourceHash -Mc $row.mcVersion -Loader $ld -Era $era
+        $lVer = Get-UpstreamLoaderVersion -Mc $row.mcVersion -Loader $ld
+        $reason = Get-RebuildReason -Mc $row.mcVersion -Loader $ld -Era $era -AssetName $assetName -SourceHash $sHash -LoaderVersion ([string]$lVer)
+        $rowHashes[$ld] = $sHash
+        $rowLoaderVers[$ld] = if ($lVer) { [string]$lVer } else { '' }
+        $rowReasons[$ld] = $reason
+        if ($reason) {
+            $pendingLoaders += "$ld($reason)"
             $pendingPairs++
+        } else {
+            $skippedInit++
         }
     }
-    $statusNote = if ($missingLoaders.Count -eq 0) { 'all already published' } else { "pending: $($missingLoaders -join ', ')" }
+    $row.sourceHashes = $rowHashes
+    $row.loaderVersions = $rowLoaderVers
+    $row.reasons = $rowReasons
+    $statusNote = if ($pendingLoaders.Count -eq 0) { 'up to date' } else { "pending: $($pendingLoaders -join ', ')" }
     Write-Host ("{0,-10} | era={1,-18} | loaders={2} | {3}" -f $row.mcVersion, $row.era, ($row.loaders -join ', '), $statusNote)
 }
-Write-Host "TOTAL_TARGETS=$totalPairs ALREADY_PUBLISHED=$skippedInit PENDING_BUILD=$pendingPairs (saved to $matrixFile)"
+Write-Host "TOTAL_TARGETS=$totalPairs UP_TO_DATE=$skippedInit PENDING_BUILD=$pendingPairs (saved to $matrixFile)"
 
 if ($ListOnly) { exit 0 }
 
@@ -230,61 +565,9 @@ if ($CollectDist -or $OnBuiltReleaseTag) {
     New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 }
 
-$releaseExists = $false
-if ($OnBuiltReleaseTag) {
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    & gh release view $OnBuiltReleaseTag 1>$null 2>$null
-    $releaseExists = ($LASTEXITCODE -eq 0)
-    $global:LASTEXITCODE = 0
-    $ErrorActionPreference = $prevEap
-}
-
 $reportFile = Join-Path $distDir 'build-report.json'
-$reportMap = New-Object 'System.Collections.Generic.Dictionary[string, object]' ([System.StringComparer]::OrdinalIgnoreCase)
 $commitSha = ''
 try { $commitSha = (git rev-parse --short HEAD 2>$null).Trim() } catch { $commitSha = 'unknown' }
-
-if ($OnBuiltReleaseTag -and $releaseExists) {
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $prevBodyJson = & gh release view $OnBuiltReleaseTag --json body 2>$null
-    $dlRc = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
-    if ($dlRc -eq 0 -and $prevBodyJson) {
-        try {
-            $prevBody = [string](($prevBodyJson | ConvertFrom-Json).body)
-            foreach ($line in ($prevBody -split "`r?`n")) {
-                # Match OK rows: | `mc` | `loader` | `era` | `file` | 12.3s | `2026-...` |
-                if ($line -match '^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+\.jar)`\s*\|\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|\s*$') {
-                    $pmc = $Matches[1]; $pld = $Matches[2]; $pera = $Matches[3]; $pfile = $Matches[4]
-                    $psecRaw = $Matches[5].Trim() -replace 's$',''
-                    $psec = 0.0
-                    [void][double]::TryParse($psecRaw, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$psec)
-                    $pupd = $Matches[6]
-                    $reportMap["$pmc|$pld"] = [ordered]@{
-                        mc = $pmc; loader = $pld; era = $pera; status = 'UPLOADED'
-                        seconds = $psec; error = ''; artifact = $pfile; updatedUtc = $pupd; commitSha = ''
-                    }
-                }
-                # Match FAIL rows: | `mc` | `loader` | `era` | `error` |
-                elseif ($line -match '^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*$') {
-                    $pmc = $Matches[1]; $pld = $Matches[2]; $pera = $Matches[3]; $perr = $Matches[4]
-                    if (-not $reportMap.ContainsKey("$pmc|$pld")) {
-                        $reportMap["$pmc|$pld"] = [ordered]@{
-                            mc = $pmc; loader = $pld; era = $pera; status = 'FAIL'
-                            seconds = 0; error = $perr; artifact = ''; updatedUtc = ''; commitSha = ''
-                        }
-                    }
-                }
-            }
-            Write-Host "[report] Parsed $($reportMap.Count) prior entry(ies) from release '$OnBuiltReleaseTag' description."
-        } catch {
-            Write-Warning "[report] Could not parse prior release body: $($_.Exception.Message)"
-        }
-    }
-    $global:LASTEXITCODE = 0
-}
 
 function Extract-ErrorSummary {
     param([string[]]$Lines)
@@ -352,7 +635,10 @@ foreach ($row in $matrix) {
     foreach ($ld in $row.loaders) {
         $assetName = "pockethome-mc$mc-$ld.jar"
         $reportKey = "$mc|$ld"
-        if ($skipSet.Contains($assetName)) {
+        $sHash = [string]$row.sourceHashes[$ld]
+        $lVer = [string]$row.loaderVersions[$ld]
+        $rebuildReason = [string]$row.reasons[$ld]
+        if (-not $rebuildReason) {
             $skipCount++
             if (-not $reportMap.ContainsKey($reportKey)) {
                 $reportMap[$reportKey] = [ordered]@{
@@ -365,7 +651,13 @@ foreach ($row in $matrix) {
                     artifact = $assetName
                     updatedUtc = 'pre-existing'
                     commitSha = ''
+                    sourceHash = $sHash
+                    loaderVersion = $lVer
                 }
+            } else {
+                $existingEntry = $reportMap[$reportKey]
+                if (-not $existingEntry.sourceHash) { $existingEntry.sourceHash = $sHash }
+                if (-not $existingEntry.loaderVersion -and $lVer) { $existingEntry.loaderVersion = $lVer }
             }
             continue
         }
@@ -378,7 +670,7 @@ foreach ($row in $matrix) {
             continue
         }
 
-        Write-Host "`n>>> BUILDING $mc / $ld (era=$($era.id)) ..."
+        Write-Host "`n>>> BUILDING $mc / $ld (era=$($era.id), reason=$rebuildReason) ..."
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $rc = 1
         $capturedLines = New-Object System.Collections.Generic.List[string]
@@ -462,6 +754,9 @@ foreach ($row in $matrix) {
             artifact = if ($status -in @('UPLOADED', 'PASS')) { $assetName } else { '' }
             updatedUtc = $nowStr
             commitSha = $commitSha
+            sourceHash = if ($status -in @('UPLOADED', 'PASS')) { $sHash } else { '' }
+            loaderVersion = if ($status -in @('UPLOADED', 'PASS')) { $lVer } else { '' }
+            reason = $rebuildReason
         }
         $reportMap[$reportKey] = $entryObj
         $results += $entryObj
@@ -480,7 +775,7 @@ if ($CollectDist -or $OnBuiltReleaseTag) {
     Write-Host "[report] Saved $($allReportEntries.Count) entry(ies) to $reportFile"
     if ($OnBuiltReleaseTag -and $releaseExists) {
         $reportScript = Join-Path $PSScriptRoot 'update-release-report.ps1'
-        & $reportScript -Tag $OnBuiltReleaseTag -Title $ReleaseTitle -ReportJsonPath $reportFile -CommitSha $commitSha -MinMc '1.0.0' -MaxMc $latestRelease -DeferredCount $deferredCount
+        & $reportScript -Tag $OnBuiltReleaseTag -Title $ReleaseTitle -ReportJsonPath $reportFile -CommitSha $commitSha -MinMc '1.0.0' -MaxMc $latestRelease -DeferredCount $deferredCount -UploadReportAsset
     }
 }
 
@@ -490,21 +785,21 @@ if ($SummaryFile) {
         "",
         "- **Latest Mojang release:** ``$latestRelease``",
         "- **Total discovered targets:** $totalPairs",
-        "- **Already published (skipped):** $skipCount",
+        "- **Up to date (skipped):** $skipCount",
         "- **Newly compiled/uploaded:** $okCount",
         "- **Failed:** $failCount",
         "- **Deferred (budget):** $deferredCount",
         ""
     )
     if ($results.Count -gt 0) {
-        $lines += "| Minecraft | Loader | Era | Status | Duration | Error |"
-        $lines += "|---|---|---|---|---|---|"
+        $lines += "| Minecraft | Loader | Era | Reason | Status | Duration | Error |"
+        $lines += "|---|---|---|---|---|---|---|"
         foreach ($r in $results) {
             $errCell = if ($r.error) { "``" + (($r.error -replace '[\r\n]+',' ' -replace '\|','\|' -replace '`','''').Trim()) + "``" } else { '' }
-            $lines += "| ``$($r.mc)`` | ``$($r.loader)`` | ``$($r.era)`` | $($r.status) | $($r.seconds)s | $errCell |"
+            $lines += "| ``$($r.mc)`` | ``$($r.loader)`` | ``$($r.era)`` | ``$($r.reason)`` | $($r.status) | $($r.seconds)s | $errCell |"
         }
     } else {
-        $lines += "All discovered targets are already present in the release."
+        $lines += "All discovered targets are up to date."
     }
     Add-Content -Path $SummaryFile -Value ($lines -join "`n") -Encoding UTF8
 }

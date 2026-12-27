@@ -55,7 +55,7 @@ public final class PocketHomeMod implements ModInitializer {
         public ServerLevel createServerLevel(MinecraftServer server, Executor executor,
                                              LevelStorageSource.LevelStorageAccess access,
                                              PrimaryLevelData levelData, ResourceKey<Level> levelKey, LevelStem stem) {
-            return new ServerLevel(server, executor, access, levelData, levelKey, stem, false, 0L, List.of(), true);
+            return new ServerLevel(server, executor, access, levelData, levelKey, stem, false, 0L, List.of(), false);
         }
 
         @Override

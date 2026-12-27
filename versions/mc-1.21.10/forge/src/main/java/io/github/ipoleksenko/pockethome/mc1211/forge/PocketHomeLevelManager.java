@@ -279,7 +279,7 @@ public final class PocketHomeLevelManager {
                 false,
                 0L,
                 ImmutableList.of(),
-                true, // Independent gameTime & dayTime ticking!
+                false, // Keep tickTime=false so global scheduled events are not double-ticked; time advances in onServerTick().
                 null
             );
 
@@ -289,7 +289,8 @@ public final class PocketHomeLevelManager {
             border.setSize(PlatformGeometry.borderDiameterBlocks(cfg.getBorderRadiusChunks()));
             border.setDamagePerBlock(0.0);
             border.setWarningBlocks(4);
-            serverLevel.setRespawnData(net.minecraft.world.level.storage.LevelData.RespawnData.of(levelKey, new BlockPos(0, cfg.getSpawnY(), 0), 0.0F, 0.0F));
+            // Do not call serverLevel.setRespawnData(...) here: on 1.21.9+ it delegates globally to
+            // MinecraftServer.setRespawnData() and overwrites the server respawn dimension.
 
             accessor.pockethome$getLevels().put(levelKey, serverLevel);
 
@@ -680,7 +681,13 @@ public final class PocketHomeLevelManager {
             }
         }
 
-        // 3. Synchronize each PocketHome world's independent time to players inside it every 20 ticks.
+        // 3. Advance and synchronize each PocketHome world's independent time without touching global scheduled events.
+        for (LoadedPocketWorld world : loadedWorlds.values()) {
+            world.levelData.setGameTime(world.levelData.getGameTime() + 1L);
+            if (world.serverLevel.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) {
+                world.levelData.setDayTime(world.levelData.getDayTime() + 1L);
+            }
+        }
         if (serverTickCounter % 20L == 0L) {
             for (LoadedPocketWorld world : loadedWorlds.values()) {
                 ClientboundSetTimePacket pkt = new ClientboundSetTimePacket(

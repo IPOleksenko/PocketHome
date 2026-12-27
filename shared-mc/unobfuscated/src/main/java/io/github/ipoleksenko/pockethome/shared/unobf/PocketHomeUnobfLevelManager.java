@@ -243,7 +243,9 @@ public final class PocketHomeUnobfLevelManager implements PlatformAdapter<Server
             border.setDamagePerBlock(0.0);
             border.setWarningBlocks(4);
             accessor.pockethome$getLevels().put(levelKey, serverLevel);
-            serverLevel.setRespawnData(LevelData.RespawnData.of(levelKey, new BlockPos(0, cfg.getSpawnY(), 0), 0.0F, 0.0F));
+            // Do not call serverLevel.setRespawnData(...) here: on 1.21.9+ it delegates globally to
+            // MinecraftServer.setRespawnData() and overwrites the server respawn dimension, breaking
+            // /schedule timers that anchor to findRespawnDimension().getGameTime().
             this.pocketDayTimes.put(owner, initialDayTime);
 
             this.accesses.put(owner, access);

@@ -26,7 +26,9 @@ repositories {
 }
 
 def base2641 = file('../../mc-26.4.1/fabric/src/main/java').toPath().toAbsolutePath().normalize()
+def base2641Res = file('../../mc-26.4.1/fabric/src/main/resources').toPath().toAbsolutePath().normalize()
 def overridden = ['PocketHomeChunkGenerator.java', 'PocketHomeMod.java'] as Set
+def overriddenRes = ['data/pockethome/dimension_type/pockethome.json'] as Set
 
 sourceSets {
     main {
@@ -36,7 +38,14 @@ sourceSets {
                 !elem.isDirectory() && elem.file.toPath().toAbsolutePath().normalize().startsWith(base2641) && overridden.contains(elem.name)
             }
         }
-        resources.srcDirs = ['../../mc-26.4.1/fabric/src/main/resources', '../../../shared-mc/unobfuscated/src/main/resources']
+        resources {
+            srcDirs = ['src/main/resources', '../../mc-26.4.1/fabric/src/main/resources', '../../../shared-mc/unobfuscated/src/main/resources']
+            exclude { elem ->
+                if (elem.isDirectory()) return false
+                def p = elem.file.toPath().toAbsolutePath().normalize()
+                return p.startsWith(base2641Res) && overriddenRes.contains(base2641Res.relativize(p).toString().replace('\\', '/'))
+            }
+        }
     }
 }
 

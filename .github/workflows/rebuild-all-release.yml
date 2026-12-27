@@ -143,7 +143,7 @@ jobs:
           Write-Host "Uploaded $($jars.Count) JAR(s) to release '$tag'."
 
           if (Test-Path 'dist/build-report.json') {
-              & ./scripts/update-release-report.ps1 -Tag $tag -Title $env:RELEASE_TITLE -ReportJsonPath 'dist/build-report.json'
+              & ./scripts/update-release-report.ps1 -Tag $tag -Title $env:RELEASE_TITLE -ReportJsonPath 'dist/build-report.json' -UploadReportAsset
           }
 
       - name: Save Gradle caches

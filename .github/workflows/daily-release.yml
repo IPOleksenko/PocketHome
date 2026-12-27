@@ -28,8 +28,13 @@ on:
         required: false
         default: '300'
         type: string
+      force_rebuild:
+        description: Rebuild matching targets even if their source hash and loader version match the release
+        required: false
+        default: false
+        type: boolean
       dry_run:
-        description: List missing targets without compiling or uploading
+        description: List targets that would be built without compiling or uploading
         required: false
         default: false
         type: boolean
@@ -56,41 +61,69 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup JDKs, Gradle, and caches
         uses: ./.github/actions/setup-toolchain
 
-      - name: Check existing release assets
+      - name: Check existing release assets and report
         shell: pwsh
         run: |
           $tag = $env:RELEASE_TAG
           $outFile = Join-Path $env:RUNNER_TEMP 'existing_assets.txt'
+          $reportFile = Join-Path $env:RUNNER_TEMP 'prior_report.json'
+          $baseCommitFile = Join-Path $env:RUNNER_TEMP 'base_commit.txt'
+          Remove-Item -Force -ErrorAction SilentlyContinue $reportFile, $baseCommitFile
+
           $prevEap = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          $json = & gh release view $tag --json assets 2>$null
+          $json = & gh release view $tag --json assets,body 2>$null
           $viewRc = $LASTEXITCODE
           $ErrorActionPreference = $prevEap
 
           if ($viewRc -eq 0 -and $json) {
-              $names = @((($json | ConvertFrom-Json).assets) | Where-Object { $_.name -like '*.jar' } | ForEach-Object { [string]$_.name })
+              $rel = $json | ConvertFrom-Json
+              $names = @($rel.assets | Where-Object { $_.name -like '*.jar' } | ForEach-Object { [string]$_.name })
               [System.IO.File]::WriteAllLines($outFile, $names, (New-Object System.Text.UTF8Encoding($false)))
-              Write-Host "Found $($names.Count) existing JAR asset(s) in release '$tag'. They will not be recompiled."
+              Write-Host "Found $($names.Count) existing JAR asset(s) in release '$tag'. Changed, failed, or loader-updated targets will be rebuilt."
+
+              if ($rel.assets | Where-Object { $_.name -eq 'build-report.json' }) {
+                  $prevEap = $ErrorActionPreference
+                  $ErrorActionPreference = 'Continue'
+                  & gh release download $tag --pattern 'build-report.json' --dir $env:RUNNER_TEMP --clobber 2>$null
+                  $dlRc = $LASTEXITCODE
+                  $ErrorActionPreference = $prevEap
+                  $dlPath = Join-Path $env:RUNNER_TEMP 'build-report.json'
+                  if ($dlRc -eq 0 -and (Test-Path $dlPath)) {
+                      Move-Item -Force $dlPath $reportFile
+                      Write-Host "Downloaded build-report.json for incremental source-hash and loader-version checks."
+                  }
+              }
+
+              if ([string]$rel.body -match '\|\s*\*\*Commit\*\*\s*\|\s*`([0-9a-fA-F]{7,40})`\s*\|') {
+                  [System.IO.File]::WriteAllText($baseCommitFile, $Matches[1], (New-Object System.Text.UTF8Encoding($false)))
+                  Write-Host "Recorded release base commit: $($Matches[1])"
+              }
           } else {
               [System.IO.File]::WriteAllText($outFile, '', (New-Object System.Text.UTF8Encoding($false)))
               Write-Host "Release '$tag' does not exist yet; it will be created when the first new JAR is uploaded."
           }
           $global:LASTEXITCODE = 0
 
-      - name: Build missing versions and append to existing release
+      - name: Build missing or updated versions and publish to release
         shell: pwsh
         env:
           INPUT_MC_VERSIONS: ${{ inputs.mc_versions }}
           INPUT_LOADERS: ${{ inputs.loaders }}
           INPUT_CHECKPOINTS_ONLY: ${{ inputs.checkpoints_only }}
           INPUT_MAX_MINUTES: ${{ inputs.max_minutes }}
+          INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           $assetsFile = Join-Path $env:RUNNER_TEMP 'existing_assets.txt'
+          $reportFile = Join-Path $env:RUNNER_TEMP 'prior_report.json'
+          $baseCommitFile = Join-Path $env:RUNNER_TEMP 'base_commit.txt'
           $maxMinutes = 300
           if ($env:INPUT_MAX_MINUTES) {
               $parsed = 0
@@ -105,6 +138,16 @@ jobs:
               MaxMinutes           = $maxMinutes
               SummaryFile          = $env:GITHUB_STEP_SUMMARY
               FailOnLatestFailure  = $true
+          }
+
+          if (Test-Path $reportFile) {
+              $params.PriorReportFile = $reportFile
+          }
+          if (Test-Path $baseCommitFile) {
+              $params.BaseCommitSha = (Get-Content $baseCommitFile -Raw).Trim()
+          }
+          if ($env:INPUT_FORCE_REBUILD -eq 'true') {
+              $params.ForceRebuild = $true
           }
 
           if ($env:INPUT_DRY_RUN -eq 'true') {

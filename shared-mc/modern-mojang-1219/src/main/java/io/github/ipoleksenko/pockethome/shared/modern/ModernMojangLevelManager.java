@@ -109,7 +109,7 @@ public final class ModernMojangLevelManager implements PlatformAdapter<ServerLev
     public boolean cancelPending(ServerPlayer p, CancelReason r) { return this.runtime.cancelPending(p, r); }
     public void removePending(UUID uuid) { this.runtime.cancelPending(this.server.getPlayerList().getPlayer(uuid), CancelReason.DISCONNECTED); }
     public void saveAll() { this.runtime.saveAll(true); }
-    public void onServerTick() { this.runtime.onTick(false); }
+    public void onServerTick() { this.runtime.onTick(true); }
 
     public void requestExplicitEnter(ServerPlayer player, UUID targetOwnerUuid) {
         boolean isAdmin = player.hasPermissions(2);
@@ -216,7 +216,7 @@ public final class ModernMojangLevelManager implements PlatformAdapter<ServerLev
 
             MinecraftServerAccessor accessor = (MinecraftServerAccessor) this.server;
             ServerLevel serverLevel = new ServerLevel(
-                this.server, accessor.pockethome$getExecutor(), access, levelData, levelKey, stem, false, 0L, ImmutableList.of(), true, null
+                this.server, accessor.pockethome$getExecutor(), access, levelData, levelKey, stem, false, 0L, ImmutableList.of(), false, null
             );
 
             WorldBorder border = serverLevel.getWorldBorder();
@@ -224,7 +224,8 @@ public final class ModernMojangLevelManager implements PlatformAdapter<ServerLev
             border.setSize(PlatformGeometry.borderDiameterBlocks(cfg.getBorderRadiusChunks()));
             border.setDamagePerBlock(0.0);
             border.setWarningBlocks(4);
-            serverLevel.setRespawnData(net.minecraft.world.level.storage.LevelData.RespawnData.of(levelKey, new BlockPos(0, cfg.getSpawnY(), 0), 0.0F, 0.0F));
+            // Do not call serverLevel.setRespawnData(...) here: on 1.21.9+ it delegates globally to
+            // MinecraftServer.setRespawnData() and overwrites the server respawn dimension.
             accessor.pockethome$getLevels().put(levelKey, serverLevel);
 
             this.accesses.put(owner, access);
@@ -279,7 +280,17 @@ public final class ModernMojangLevelManager implements PlatformAdapter<ServerLev
     @Override public void clampPlayerPosition(ServerPlayer player, double x, double y, double z) {
         teleportToCompat(player, (ServerLevel) player.level(), x, y, z, player.getYRot(), player.getXRot());
     }
-    @Override public void tickWorld(ServerLevel w) {}
+    @Override public void tickWorld(ServerLevel w) {
+        String compact = PocketHomeConstants.extractCompactUuidFromDimensionId(w.dimension().location().toString());
+        if (compact == null) return;
+        PrimaryLevelData data = this.levelDatas.get(parseCompactUuid(compact));
+        if (data != null) {
+            data.setGameTime(data.getGameTime() + 1L);
+            if (w.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) {
+                data.setDayTime(data.getDayTime() + 1L);
+            }
+        }
+    }
     @Override public void saveWorld(ServerLevel w, boolean force) {
         try {
             w.save(null, true, false);
